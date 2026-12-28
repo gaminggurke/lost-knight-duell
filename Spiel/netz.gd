@@ -41,6 +41,8 @@ var status := ""          # kurzer Text, was gerade passiert
 var letzter_fehler := ""
 var lobby_id := 0
 var gegner_version := 0
+var ich_revanche := false     # nach dem Duell: ich will nochmal
+var gegner_revanche := false  # die andere will nochmal
 var steam = null          # das Steam-Singleton, null ohne Steam
 var steam_fehler := ""    # warum Steam nicht geht
 var steam_hinweis := ""   # Warnung, wenn Steam eine andere App-ID meldet
@@ -392,6 +394,8 @@ func _gegner_weg(grund: String) -> void:
 	gegner_figur = ""
 	gegner_name = ""
 	gegner_version = 0
+	ich_revanche = false
+	gegner_revanche = false
 	ping_ms = 0
 	im_duell = false
 	print("Netz: getrennt – ", grund)
@@ -429,6 +433,8 @@ func trennen() -> void:
 	gegner_figur = ""
 	gegner_name = ""
 	gegner_version = 0
+	ich_revanche = false
+	gegner_revanche = false
 	ping_ms = 0
 	lobby_id = 0
 	code = ""
@@ -482,6 +488,27 @@ func _figur(f: String) -> void:
 	gegner_figur = f
 	geaendert.emit()
 
+## Revanche nach dem Duell: beide druecken den Knopf, dann startet der Host sofort ein neues Duell
+func revanche() -> void:
+	if gegner_id == 0 or im_duell or ich_revanche:
+		return
+	ich_revanche = true
+	_revanche.rpc_id(gegner_id)
+	geaendert.emit()
+	_revanche_pruefen()
+
+@rpc("any_peer", "call_remote", "reliable")
+func _revanche() -> void:
+	if multiplayer.get_remote_sender_id() != gegner_id:
+		return
+	gegner_revanche = true
+	geaendert.emit()
+	_revanche_pruefen()
+
+func _revanche_pruefen() -> void:
+	if ist_host and ich_revanche and gegner_revanche and kann_starten():
+		starten()
+
 ## Darf der Host jetzt starten?
 func kann_starten() -> bool:
 	return ist_host and gegner_id != 0 and gegner_figur != "" and gegner_version == VERSION and not im_duell
@@ -497,6 +524,8 @@ func _starten(host_figur: String, gast_figur: String) -> void:
 	meine_figur = host_figur if ist_host else gast_figur
 	gegner_figur = gast_figur if ist_host else host_figur
 	im_duell = true
+	ich_revanche = false
+	gegner_revanche = false
 	status = "Duell läuft"
 	geaendert.emit()
 	var m := get_tree().root.get_node_or_null("Main")

@@ -129,7 +129,7 @@ func _physics_process(delta: float) -> void:
 			continue
 		if not _setzt_selbst():
 			# Gast: beim Host anfragen (nur wenn der Orb jetzt auch etwas bewirken wuerde)
-			var geht: bool = (s.ult_zeit <= 0.0 and s.ult_ladung < s.ULT_ORBS) if o.farbe == eigen else s.schutz <= 0.0
+			var geht: bool = (s.ult_zeit <= 0.0 and s.ult_ladung < s.ULT_ORBS) if o.farbe == eigen else (s.schutz <= 0.0 and s.treffer_schutz <= 0.0)
 			if geht and not o.get("angefragt", false):
 				o.angefragt = true
 				sync.orb_anfragen(o.id)

@@ -86,7 +86,12 @@ var arm: SpringArm3D
 var kamera: Camera3D
 var zustand := ""
 var leben := MAX_LEBEN
-var schutz := 0.0 # kurz unverwundbar nach einem Treffer
+var schutz := 0.0 # unverwundbar (Rundenstart, waehrend E, Q, Sturzhieb)
+var treffer_schutz := 0.0 # kurz nach einem Treffer: nur gegen Faehigkeiten (Schwerthiebe zaehlen immer)
+var blitz: ShaderMaterial = null # Aufleuchten bei Treffern (gluehender Rand wie frueher bei den Zombies)
+var blitz_kraft := 0.0
+var _blitz_ms := -10000
+var _blitz_teile: Array = []
 var stoss := Vector3.ZERO
 var blockt := false
 var block_kraft := 0.0
@@ -1389,6 +1394,10 @@ func treffer(aus: Vector3, schaden := 10, schutzzeit := 1.0, hieb := false) -> S
 		return _netz_treffer(aus, schaden, schutzzeit, hieb)
 	if not lebt() or schutz > 0.0:
 		return "nichts"
+	# Jeder Schwerthieb zaehlt (doppelt pro Schwung verhindert schon die Angreiferin mit "getroffene").
+	# Faehigkeiten pruefen jeden Takt, die brauchen den kurzen Schutz nach einem Treffer.
+	if not hieb and treffer_schutz > 0.0:
+		return "nichts"
 	var zu := aus - global_position
 	zu.y = 0.0
 	zu = zu.normalized()
@@ -1397,7 +1406,7 @@ func treffer(aus: Vector3, schaden := 10, schutzzeit := 1.0, hieb := false) -> S
 	if blockt and block_kraft > 0.45 and vor.normalized().dot(zu) > 0.2:
 		block_pause = BLOCK_ABKLINGZEIT
 		blockt = false
-		schutz = 0.35
+		treffer_schutz = 0.35
 		stoss = -zu * 2.6
 		wucht = 1.3
 		_block_effekt(zu)
@@ -1408,7 +1417,8 @@ func treffer(aus: Vector3, schaden := 10, schutzzeit := 1.0, hieb := false) -> S
 	if puppe:
 		puppe_rennt = 2.0
 		puppe_warte = 0.0
-	schutz = schutzzeit
+	if not hieb:
+		treffer_schutz = maxf(treffer_schutz, schutzzeit)
 	# Pfeile (ohne Schutzzeit) stossen kaum zurueck
 	stoss = -zu * (3.4 if schutzzeit > 0.0 else 0.8)
 	wucht = 2.0
@@ -1426,6 +1436,7 @@ func _block_effekt(zu: Vector3) -> void:
 	EFFEKTE.stoss(get_parent(), global_position + Vector3.UP * 1.15 + zu * 0.55, Color(1.0, 0.82, 0.4), 26, 5.0, 0.035)
 
 func _treffer_effekt(schutzzeit: float) -> void:
+	_blitzen()
 	_ton("treffer", -8.0, 0.85)
 	if schutzzeit > 0.0 or randf() < 0.3:
 		_ton("frau_schmerz", -6.0, 1.0, 0.04)
@@ -1440,6 +1451,8 @@ func _sterben() -> void:
 	gestorben.emit()
 
 func _tod_effekt() -> void:
+	if not abgestuerzt:
+		_blitzen()
 	zeit_tot = 0.0
 	angriff_zeit = 0.0
 	if not abgestuerzt:
@@ -1450,6 +1463,7 @@ func neu_anfangen() -> void:
 	wippe.zuruecksetzen()
 	leben = MAX_LEBEN
 	schutz = 2.0
+	treffer_schutz = 0.0
 	block_pause = 0.0
 	velocity = Vector3.ZERO
 	fliegt = false
@@ -1568,6 +1582,8 @@ func _physics_process(delta: float) -> void:
 		_netz_takt(delta)
 		return
 	schutz = maxf(0.0, schutz - delta)
+	treffer_schutz = maxf(0.0, treffer_schutz - delta)
+	_blitz_takt(delta)
 	block_pause = maxf(0.0, block_pause - delta)
 	if angriff_zeit > 0.0:
 		angriff_zeit += delta
@@ -1883,6 +1899,7 @@ var _netz_fall := 0.0
 var _netz_an := {}
 func _netz_takt(delta: float) -> void:
 	schutz = maxf(0.0, schutz - delta)
+	_blitz_takt(delta)
 	var s: Dictionary = sync.abtasten() if sync else {}
 	if s.is_empty():
 		return
@@ -2073,3 +2090,55 @@ func netz_ereignis(n: String, werte: Array) -> void:
 			startpunkt = werte[0]
 			_netz_an.clear()
 			neu_anfangen()
+# ---------------------------------------------------------------- Aufleuchten bei Treffern
+static var _glut_shader: Shader
+static func _glut() -> Shader:
+	if _glut_shader == null:
+		_glut_shader = Shader.new()
+		_glut_shader.code = """shader_type spatial;
+render_mode unshaded, cull_back, depth_draw_never;
+uniform float kraft = 0.0;
+void fragment() {
+	float rand = pow(clamp(1.0 - dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0), 1.6);
+	ALBEDO = mix(vec3(0.75, 0.05, 0.01), vec3(1.0, 0.50, 0.12), rand) * (0.7 + 1.8 * rand);
+	ALPHA = clamp(kraft * (0.18 + 1.1 * rand), 0.0, 1.0);
+}"""
+	return _glut_shader
+
+## Gluehender Rand ueber der ganzen Figur, klingt in gut 0,2 s ab.
+## Bei der Netz-Gegnerin kommt die Treffer-Bestaetigung (sync.gd) meist vor dem Ereignis: dann nicht doppelt.
+func _blitzen(sofort := false) -> void:
+	var jetzt := Time.get_ticks_msec()
+	if netz and not sofort and jetzt - _blitz_ms < 350:
+		return
+	_blitz_ms = jetzt
+	if blitz == null:
+		blitz = ShaderMaterial.new()
+		blitz.shader = _glut()
+	if not is_instance_valid(modell):
+		return
+	_blitz_aus()
+	for m in modell.find_children("*", "MeshInstance3D", true, false):
+		if m.material_overlay == null and m.visible:
+			m.material_overlay = blitz
+			_blitz_teile.append(m)
+	blitz_kraft = 1.0
+	blitz.set_shader_parameter("kraft", 1.0)
+
+func _blitz_takt(delta: float) -> void:
+	if blitz_kraft <= 0.0:
+		return
+	blitz_kraft = maxf(0.0, blitz_kraft - delta * 4.5)
+	blitz.set_shader_parameter("kraft", blitz_kraft)
+	if blitz_kraft == 0.0:
+		_blitz_aus()
+
+func _blitz_aus() -> void:
+	for m in _blitz_teile:
+		if is_instance_valid(m) and m.material_overlay == blitz:
+			m.material_overlay = null
+	_blitz_teile.clear()
+
+## Treffer wurde von der anderen Seite bestaetigt (sync.gd): Netz-Gegnerin sofort aufleuchten lassen
+func treffer_bestaetigt() -> void:
+	_blitzen(true)

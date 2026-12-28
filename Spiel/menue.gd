@@ -240,9 +240,10 @@ func _zeigen(t: String, groesse: int, z: String, liste: Array) -> void:
 func _process(_d: float) -> void:
 	if not visible:
 		return
-	if seite == "lobby" and Time.get_ticks_msec() * 0.001 > _auffrischen_ab:
+	if seite in ["lobby", "ende"] and Time.get_ticks_msec() * 0.001 > _auffrischen_ab:
 		_auffrischen_ab = Time.get_ticks_msec() * 0.001 + 0.25
 		_lobby_auffrischen()
+		_ende_auffrischen()
 	spalte.reset_size()
 	var b := get_viewport().get_visible_rect().size
 	spalte.position = Vector2(b.x * 0.07 if zustand == START else (b.x - spalte.size.x) * 0.5, (b.y - spalte.size.y) * 0.5)
@@ -281,10 +282,47 @@ func duell_ende_zeigen(t: String, grund: String) -> void:
 	get_tree().paused = false
 	if netz:
 		netz.im_duell = false
-	if netz and netz.aktiv:
+	if netz:
+		netz.ich_revanche = false
+	if netz and netz.aktiv and netz.gegner_id != 0:
+		_zeigen(t, 72, grund, [["Revanche", _revanche_druecken], ["Zur Lobby", _zur_lobby], ["Hauptmenü", _duell_verlassen], ["Beenden", _beenden]])
+		seite = "ende"
+		_ende_grund = grund
+		_revanche_knopf = knoepfe.get_child(0)
+		_ende_auffrischen()
+	elif netz and netz.aktiv:
 		_zeigen(t, 72, grund, [["Zur Lobby", _zur_lobby], ["Hauptmenü", _duell_verlassen], ["Beenden", _beenden]])
 	else:
 		_zeigen(t, 72, grund, [["Online-Duell", online_zeigen], ["Hauptmenü", _zum_start], ["Beenden", _beenden]])
+
+var _revanche_knopf: Button = null
+var _ende_grund := ""
+
+func _revanche_druecken() -> void:
+	netz.revanche()
+	_ende_auffrischen()
+
+## Ende-Seite: Revanche-Knopf und Hinweis aus dem Netz-Zustand
+func _ende_auffrischen() -> void:
+	if seite != "ende" or not is_instance_valid(_revanche_knopf):
+		return
+	var z := _ende_grund
+	if netz.gegner_id == 0:
+		_revanche_knopf.text = "Revanche"
+		_revanche_knopf.disabled = true
+		z += "\nDein Gegner hat das Duell verlassen."
+	elif netz.ich_revanche:
+		_revanche_knopf.text = "Warte auf %s…" % (netz.gegner_name if netz.gegner_name != "" else "Gegner")
+		_revanche_knopf.disabled = true
+		if netz.gegner_revanche:
+			z += "\nRevanche! Gleich geht es los…"
+	else:
+		_revanche_knopf.text = "Revanche"
+		_revanche_knopf.disabled = false
+		if netz.gegner_revanche:
+			z += "\n%s will eine Revanche!" % (netz.gegner_name if netz.gegner_name != "" else "Dein Gegner")
+	zusatz.text = z
+	zusatz.visible = z != ""
 
 func _hilfe_zeigen() -> void:
 	var vorher := zustand

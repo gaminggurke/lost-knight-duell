@@ -339,13 +339,17 @@ func _treffer_an(nr: int, aus: Vector3, schaden: int, schutzzeit: float, hieb: b
 	var s := _spielerin()
 	var r := "nichts"
 	if aktiv and runde_laeuft and s:
-		r = s.treffer(aus, schaden, schutzzeit)
+		r = s.treffer(aus, schaden, schutzzeit, hieb)
 	_treffer_antwort.rpc_id(multiplayer.get_remote_sender_id(), nr, r, hieb)
 
 @rpc("any_peer", "call_remote", "reliable")
 func _treffer_antwort(_nr: int, r: String, hieb: bool) -> void:
 	var s := _spielerin()
-	if aktiv and s and hieb and r == "getroffen":
+	if not aktiv or r != "getroffen":
+		return
+	if is_instance_valid(gegnerin):
+		gegnerin.treffer_bestaetigt()
+	if s and hieb:
 		s._x_laden(s.HIEB_SCHADEN)
 
 # ---------------------------------------------------------------- Orbs (Host entscheidet)
