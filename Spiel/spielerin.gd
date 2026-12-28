@@ -388,6 +388,7 @@ func _physik_knochen() -> void:
 	traegheit.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	add_child(traegheit)
 	var ketten: Array = []
+	var lange_seiten := false
 	for b in skelett.get_bone_count():
 		var n := skelett.get_bone_name(b)
 		if (n.begins_with("haar") or n.begins_with("rock")) and n.ends_with("_0"):
@@ -403,7 +404,7 @@ func _physik_knochen() -> void:
 		sim.set_extend_end_bone(i, true)
 		sim.set_end_bone_length(i, 0.11)
 		var haar := k.begins_with("haar")
-		sim.set_stiffness(i, 1.1 if haar else 1.5)
+		sim.set_stiffness(i, 1.1 if haar else (0.7 if letzter >= 5 else 1.5)) # lange Seitenteile: weicher, haengen mehr
 		sim.set_drag(i, 0.30 if haar else 0.38)
 		sim.set_gravity(i, 0.25 if haar else 0.35)
 		sim.set_gravity_direction(i, Vector3.DOWN)
@@ -413,8 +414,22 @@ func _physik_knochen() -> void:
 		sim.set_center_node(i, sim.get_path_to(traegheit))
 		if not haar:
 			rock_ketten.append(i)
-			rock_faktor.append(0.4 if k in ["rock3", "rock9"] else 1.0)
+			# lange Seitenteile (mehr als 5 Glieder, nur Daemonin): beim Hochwehen nur leichtes Flattern
+			rock_faktor.append(0.15 if letzter >= 5 else (0.4 if k in ["rock3", "rock9"] else 1.0))
+			if letzter >= 5:
+				lange_seiten = true
 	rock_sim = sim
+	# Daemonin: die langen Seitenteile haengen im Netz auch an rock3/rock5/rock7 (Gewichte von der Ritterin) - auch die nur flattern
+	if lange_seiten:
+		for j in rock_ketten.size():
+			if ketten[rock_ketten[j]] in ["rock3", "rock5", "rock7"]:
+				rock_faktor[j] = 0.15
+	# Daemonin: duenner Stoff, Rueckseite der Seitenteile soll lila wirken, nicht schwarz (Licht scheint durch)
+	var rk := modell.find_child("Rock", true, false) as MeshInstance3D
+	if lange_seiten and rk and rk.mesh and rk.mesh.surface_get_material(0) is BaseMaterial3D:
+		var rm: BaseMaterial3D = rk.mesh.surface_get_material(0)
+		rm.backlight_enabled = true
+		rm.backlight = Color(0.42, 0.24, 0.58)
 	# Koerper als Kapseln, damit Haare und Rock nicht hindurchfallen
 	_kapsel(sim, "chest", "neck", 0.105)
 	_kapsel(sim, "spine", "chest", 0.10)
@@ -1837,7 +1852,8 @@ func _rock(delta: float) -> void:
 	if rock_sim:
 		for j in rock_ketten.size():
 			var h := rock_hoch * rock_faktor[j]
-			rock_sim.set_gravity(rock_ketten[j], lerpf(0.35, 3.4, h))
+			var g0 := 0.35 if rock_faktor[j] > 0.2 else 1.8 # lange Seitenteile (Daemonin) ziehen staerker nach unten
+			rock_sim.set_gravity(rock_ketten[j], lerpf(g0, 3.4, h))
 			rock_sim.set_gravity_direction(rock_ketten[j], Vector3(0, lerpf(-1.0, 0.5, h), 0))
 
 func _grenzen() -> void:
