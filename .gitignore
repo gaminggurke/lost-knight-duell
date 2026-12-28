@@ -1,0 +1,15 @@
+# Godot-Zwischendateien und Export
+.godot/
+Export/
+*.import.tmp
+# Grosse Quelldateien, Sicherungen, Arbeitsordner
+*.blend
+*.blend1
+/Yard2.blend
+/w3-12_sf.glb
+Quellen/bau/bak/
+Quellen/bau/work/
+Quellen/ton/roh/
+Quellen/entwurf_*.png
+# Kopien der Spielskripte (Original liegt in Spiel/)
+/Quellen/*.gd

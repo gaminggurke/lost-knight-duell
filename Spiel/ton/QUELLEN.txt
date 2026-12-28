@@ -1,0 +1,18 @@
+Lost Knight: Quellen der Töne
+=============================
+
+MUSIK (Lizenz: Creative Commons Attribution 4.0, https://creativecommons.org/licenses/by/4.0/)
+"Tempting Secrets", "Clash Defiant" und "Five Armies" von Kevin MacLeod (incompetech.com)
+Angepasst: nur Lautstärke und Dateiformat. Diese Nennung muss bei einer Veröffentlichung dabei bleiben.
+
+GERÄUSCHE (alle CC0 1.0, frei ohne Nennung nutzbar, für das Spiel geschnitten und gemischt)
+- Stimme der Ritterin: Warfork, freigegebene CC0-Klänge
+- Schwertschwünge, Treffer, E-Attacke: USC "Red Library" (Weapons Swords, Fights, Fire, Nature Rain) und
+  "SSE Library" (Explosions, Rocks) (archive.org)
+- Herz, Tod, Welle geschafft: USC "SSE Library" (Human heartbeat), "Red Library" (Fights R09-78), Gongs: rubberduck "100 CC0 SFX"
+- Flügel: USC "SSE Library", Birds, Goose wing flaps (archive.org)
+- Zombies: USC "Red Library", Voices Men R15-31 und R15-56, Animals Misc R01-06 (archive.org)
+- Portale: USC "SSE Library", Magic, Ghost wind (archive.org) und plinkfx
+- Schwert, Treffer, Zauber, Schritte, Donner, Glas: Kenney, rubberduck (100/80/75 CC0 SFX),
+  Lavender "Organic Wooshes", Warfork, plinkfx, sfx-kit
+  über https://github.com/Robj1925/free-sfx-library

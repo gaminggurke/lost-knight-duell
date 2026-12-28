@@ -1,0 +1,219 @@
+extends CanvasLayer
+## Anzeige: Lebensleiste, Schild, Faehigkeiten, Meldungen.
+
+var spielerin: Node3D
+var flaeche: Control
+var meldung: Label
+var unter: Label
+var schaden: ColorRect
+var schaden_mat: ShaderMaterial
+var puls := 0.0
+var schrift: Font
+var tw: Tween
+var blende: ColorRect
+
+func _ready() -> void:
+	schrift = ThemeDB.fallback_font
+	schaden = ColorRect.new()
+	schaden.set_anchors_preset(Control.PRESET_FULL_RECT)
+	schaden.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sh := Shader.new()
+	sh.code = "shader_type canvas_item; uniform float s = 0.0; void fragment(){ float r = length((UV-0.5)*vec2(1.25,1.15)); COLOR = vec4(0.55,0.0,0.02, smoothstep(0.28,0.85,r)*s); }"
+	schaden_mat = ShaderMaterial.new()
+	schaden_mat.shader = sh
+	schaden.material = schaden_mat
+	add_child(schaden)
+	blende = ColorRect.new()
+	blende.set_anchors_preset(Control.PRESET_FULL_RECT)
+	blende.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	blende.color = Color(1.0, 0.95, 0.84, 0.0)
+	add_child(blende)
+	flaeche = Control.new()
+	flaeche.set_anchors_preset(Control.PRESET_FULL_RECT)
+	flaeche.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	flaeche.draw.connect(_malen)
+	add_child(flaeche)
+	meldung = _text(64, 0.30)
+	unter = _text(26, 0.40)
+
+func _text(groesse: int, hoehe: float) -> Label:
+	var l := Label.new()
+	l.set_anchors_preset(Control.PRESET_FULL_RECT)
+	l.anchor_top = hoehe
+	l.anchor_bottom = hoehe
+	l.offset_bottom = 90
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	l.add_theme_font_size_override("font_size", groesse)
+	l.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
+	l.add_theme_constant_override("outline_size", 12)
+	l.modulate.a = 0.0
+	add_child(l)
+	return l
+
+func melden(gross: String, klein := "", bleibt := false) -> void:
+	if tw:
+		tw.kill()
+	meldung.text = gross
+	unter.text = klein
+	tw = create_tween()
+	for l in [meldung, unter]:
+		tw.parallel().tween_property(l, "modulate:a", 1.0, 0.25)
+	if not bleibt:
+		tw.tween_interval(1.9)
+		tw.tween_property(meldung, "modulate:a", 0.0, 0.6)
+		tw.parallel().tween_property(unter, "modulate:a", 0.0, 0.6)
+
+func ausblenden() -> void:
+	if tw:
+		tw.kill()
+	meldung.modulate.a = 0.0
+	unter.modulate.a = 0.0
+
+func _process(delta: float) -> void:
+	puls = maxf(0.0, puls - delta * 1.6)
+	var arg := 0.35 if spielerin.leben <= spielerin.MAX_LEBEN / 5 else 0.0
+	schaden_mat.set_shader_parameter("s", maxf(puls * 0.6, arg))
+	spielerin.ult_blitz = maxf(0.0, spielerin.ult_blitz - delta * 3.2)
+	blende.color.a = pow(spielerin.ult_blitz, 1.5)
+	flaeche.queue_redraw()
+
+func _herz(m: Vector2, g: float, farbe: Color) -> void:
+	var p := PackedVector2Array()
+	for i in 36:
+		var t := TAU * i / 36.0
+		p.append(m + Vector2(16.0 * pow(sin(t), 3.0), -(13.0 * cos(t) - 5.0 * cos(2.0 * t) - 2.0 * cos(3.0 * t) - cos(4.0 * t))) * g / 16.0)
+	flaeche.draw_colored_polygon(p, farbe)
+	p.append(p[0])
+	flaeche.draw_polyline(p, Color(0.06, 0.0, 0.01, 0.9), 2.5, true)
+
+func _schreib(p: Vector2, t: String, g: int, f := Color.WHITE, breit := -1.0, aus := HORIZONTAL_ALIGNMENT_LEFT) -> void:
+	flaeche.draw_string_outline(schrift, p, t, aus, breit, g, 6, Color(0, 0, 0, 0.85))
+	flaeche.draw_string(schrift, p, t, aus, breit, g, f)
+
+func _malen() -> void:
+	var b := flaeche.size
+	_leiste(Vector2(40, 74), "Ritterin", float(spielerin.leben) / spielerin.MAX_LEBEN, false)
+	var y := b.y - 96.0
+	var x := b.x * 0.5 - 160.0
+	_fluegel_feld(Vector2(x, y))
+	x += 84.0
+	var schild: float = spielerin.block_pause / spielerin.BLOCK_ABKLINGZEIT
+	_feld(Vector2(x, y), "Rechtsklick", "Schild", schild, spielerin.blockt)
+	_spezial_feld(Vector2(x + 84, y))
+	_ult_feld(Vector2(x + 168, y))
+
+## Lebensleiste: rot gefuellt, der gerade verlorene Teil leuchtet kurz hell nach
+var nachlauf := {}
+func _leiste(p: Vector2, name_: String, k: float, rechts: bool) -> void:
+	var breite := 520.0
+	var alt: float = nachlauf.get(name_, k)
+	alt = k if k > alt else move_toward(alt, k, get_process_delta_time() * 0.45)
+	nachlauf[name_] = alt
+	var r := Rect2(p, Vector2(breite, 26))
+	flaeche.draw_rect(r.grow(3.0), Color(0.03, 0.03, 0.05, 0.75))
+	var voll := func(w: float) -> Rect2: return Rect2(p + Vector2(breite * (1.0 - w) if rechts else 0.0, 0), Vector2(breite * w, 26))
+	flaeche.draw_rect(voll.call(alt), Color(1.0, 0.85, 0.6, 0.85))
+	flaeche.draw_rect(voll.call(k), Color(0.80, 0.07, 0.10).lerp(Color(0.95, 0.25, 0.12), 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.012)) if k <= 0.2 else Color(0.80, 0.07, 0.10))
+	flaeche.draw_rect(voll.call(k * 0.999).grow_side(SIDE_BOTTOM, -17), Color(1, 1, 1, 0.16))
+	flaeche.draw_rect(r.grow(3.0), Color(0.85, 0.70, 0.35, 0.95), false, 2.0)
+	_schreib(p + Vector2(0, -8), name_, 20, Color(0.95, 0.88, 0.7), breite, HORIZONTAL_ALIGNMENT_RIGHT if rechts else HORIZONTAL_ALIGNMENT_LEFT)
+	_schreib(p + Vector2(0, 20), "%d" % roundi(k * spielerin.MAX_LEBEN), 18, Color.WHITE, breite - 8, HORIZONTAL_ALIGNMENT_LEFT if rechts else HORIZONTAL_ALIGNMENT_RIGHT)
+
+## Fluegel: gruen-goldener Fuellstand = Flugzeit, rot mit Zahl = Ruhezeit
+func _fluegel_feld(p: Vector2) -> void:
+	var r := Rect2(p, Vector2(68, 60))
+	var ruhe: float = spielerin.flug_ruhe
+	var voll: float = spielerin.flug_rest / spielerin.FLUGZEIT
+	flaeche.draw_rect(r, Color(0.05, 0.06, 0.08, 0.62))
+	var f := Color(0.95, 0.95, 1.0)
+	if ruhe > 0.0:
+		var k: float = 1.0 - ruhe / spielerin.FLUG_RUHE
+		flaeche.draw_rect(Rect2(p + Vector2(0, 60.0 * (1.0 - k)), Vector2(68, 60.0 * k)), Color(0.6, 0.1, 0.1, 0.45))
+		f = Color(0.45, 0.45, 0.5)
+	else:
+		var warn: bool = spielerin.flug_rest < 3.0 and spielerin.fliegt and fmod(Time.get_ticks_msec() * 0.001, 0.4) < 0.2
+		flaeche.draw_rect(Rect2(p + Vector2(0, 60.0 * (1.0 - voll)), Vector2(68, 60.0 * voll)), Color(1.0, 0.3, 0.15, 0.7) if warn else Color(0.35, 0.62, 0.95, 0.45))
+	for s in [-1.0, 1.0]:
+		var m := p + Vector2(34, 36)
+		flaeche.draw_colored_polygon(PackedVector2Array([m + Vector2(3 * s, 4), m + Vector2(8 * s, -10), m + Vector2(20 * s, -19), m + Vector2(29 * s, -17),
+			m + Vector2(25 * s, -6), m + Vector2(20 * s, 3), m + Vector2(13 * s, 10)]), f)
+	if ruhe > 0.0:
+		_schreib(p + Vector2(0, 41), "%d" % ceili(ruhe), 28, Color(1.0, 0.75, 0.7), 68, HORIZONTAL_ALIGNMENT_CENTER)
+	elif spielerin.fliegt:
+		_schreib(p + Vector2(0, -8), "%.1f" % spielerin.flug_rest, 20, Color(1.0, 0.4, 0.3) if spielerin.flug_rest < 3.0 else Color.WHITE, 68, HORIZONTAL_ALIGNMENT_CENTER)
+	flaeche.draw_rect(r, Color(0.85, 0.70, 0.35, 0.9), false, 2.0)
+	_schreib(p + Vector2(-10, 78), "Leertaste", 13, Color(0.85, 0.85, 0.85), 88, HORIZONTAL_ALIGNMENT_CENTER)
+
+## Ult: fuellt sich mit jedem besiegten Gegner, strahlt wenn sie bereit ist
+func _ult_feld(p: Vector2) -> void:
+	var r := Rect2(p, Vector2(68, 60))
+	var k: float = float(spielerin.ult_ladung) / spielerin.ULT_KILLS
+	var an: bool = spielerin.ult_zeit > 0.0
+	var bereit := k >= 1.0
+	var t := Time.get_ticks_msec() * 0.001
+	var m := p + Vector2(34, 30)
+	if bereit:
+		for i in 4:
+			flaeche.draw_rect(r.grow(3.0 + i * 3.0 + 2.0 * sin(t * 5.0)), Color(1.0, 0.72, 0.25, 0.16 - i * 0.035))
+	flaeche.draw_rect(r, Color(0.05, 0.06, 0.08, 0.62))
+	flaeche.draw_rect(Rect2(p + Vector2(0, 60.0 * (1.0 - k)), Vector2(68, 60.0 * k)), Color(1.0, 0.66, 0.18, 0.42 + (0.18 * sin(t * 5.0) if bereit else 0.0)))
+	if an:
+		flaeche.draw_rect(r, Color(1.0, 0.85, 0.5, 0.5))
+	var f := Color(1.0, 0.95, 0.80) if bereit or an else Color(0.50, 0.50, 0.55)
+	# Drei Lichtpfeile ueber einem Kreis
+	for s in [-1.0, 0.0, 1.0]:
+		var o := m + Vector2(17.0 * s, -4.0 + 5.0 * absf(s) + (3.0 * sin(t * 6.0 + s) if bereit else 0.0))
+		flaeche.draw_colored_polygon(PackedVector2Array([o + Vector2(0, 16), o + Vector2(-5, 5), o + Vector2(-1.5, 6), o + Vector2(0, -20), o + Vector2(1.5, 6), o + Vector2(5, 5)]), f)
+	flaeche.draw_set_transform(m + Vector2(0, 20), 0.0, Vector2(1.0, 0.28))
+	flaeche.draw_arc(Vector2.ZERO, 27.0, 0.0, TAU, 40, f, 2.5, true)
+	flaeche.draw_set_transform(Vector2.ZERO)
+	if not bereit and not an:
+		_schreib(p + Vector2(0, 41), "%d/%d" % [spielerin.ult_ladung, spielerin.ULT_KILLS], 22, Color.WHITE, 68, HORIZONTAL_ALIGNMENT_CENTER)
+	flaeche.draw_rect(r, Color(1.0, 0.80, 0.38, 1.0), false, 3.0 if bereit else 2.0)
+	_schreib(p + Vector2(-10, 78), "Q", 13, Color(1.0, 0.85, 0.5) if bereit else Color(0.85, 0.85, 0.85), 88, HORIZONTAL_ALIGNMENT_CENTER)
+
+## Besondere Attacke: Schwert mit Spirale, leuchtet wenn bereit
+func _spezial_feld(p: Vector2) -> void:
+	var r := Rect2(p, Vector2(68, 60))
+	var s: float = spielerin.spezial_pause / spielerin.SPEZIAL_ABKLINGZEIT
+	var bereit := s <= 0.0
+	var t := Time.get_ticks_msec() * 0.001
+	flaeche.draw_rect(r, Color(0.05, 0.06, 0.08, 0.62))
+	if bereit:
+		flaeche.draw_rect(r, Color(1.0, 0.7, 0.25, 0.16 + 0.10 * sin(t * 4.0)))
+	var f := Color(0.96, 0.94, 0.88) if bereit else Color(0.45, 0.45, 0.48)
+	var g := Color(1.0, 0.76, 0.32) if bereit else Color(0.4, 0.36, 0.28)
+	var m := p + Vector2(34, 30)
+	flaeche.draw_colored_polygon(PackedVector2Array([m + Vector2(0, -26), m + Vector2(4, -19), m + Vector2(4, 9), m + Vector2(-4, 9), m + Vector2(-4, -19)]), f)
+	flaeche.draw_line(m + Vector2(-10, 10), m + Vector2(10, 10), g, 4.0)
+	flaeche.draw_line(m + Vector2(0, 10), m + Vector2(0, 23), g, 4.0)
+	var l := PackedVector2Array()
+	for i in 40:
+		var k := i / 39.0
+		l.append(m + Vector2(sin(k * 15.0 + (t * 5.0 if bereit else 0.0)) * lerpf(15.0, 6.0, k), lerpf(8.0, -26.0, k)))
+	flaeche.draw_polyline(l, Color(g, 0.9), 2.0, true)
+	if not bereit:
+		flaeche.draw_rect(Rect2(p + Vector2(0, 60.0 * (1.0 - s)), Vector2(68, 60.0 * s)), Color(0.6, 0.1, 0.1, 0.45))
+		_schreib(p + Vector2(0, 41), "%d" % ceili(spielerin.spezial_pause), 28, Color(1.0, 0.75, 0.7), 68, HORIZONTAL_ALIGNMENT_CENTER)
+	flaeche.draw_rect(r, Color(0.95, 0.76, 0.35, 1.0), false, 2.0)
+	_schreib(p + Vector2(-10, 78), "E", 13, Color(0.85, 0.85, 0.85), 88, HORIZONTAL_ALIGNMENT_CENTER)
+
+func _feld(p: Vector2, taste: String, name_: String, sperre: float, an: bool, leer := false) -> void:
+	var r := Rect2(p, Vector2(68, 60))
+	flaeche.draw_rect(r, Color(0.05, 0.06, 0.08, 0.62))
+	if an:
+		flaeche.draw_rect(r, Color(0.95, 0.78, 0.35, 0.35))
+	if not leer:
+		# kleines Schild als Symbol
+		var m := p + Vector2(34, 27)
+		var f := Color(0.93, 0.90, 0.82) if sperre <= 0.0 else Color(0.45, 0.45, 0.48)
+		flaeche.draw_colored_polygon(PackedVector2Array([m + Vector2(-15, -16), m + Vector2(0, -20), m + Vector2(15, -16), m + Vector2(14, 4), m + Vector2(0, 20), m + Vector2(-14, 4)]), f)
+		flaeche.draw_line(m + Vector2(0, -15), m + Vector2(0, 13), Color(0.75, 0.58, 0.2), 3.0)
+		flaeche.draw_line(m + Vector2(-10, -4), m + Vector2(10, -4), Color(0.75, 0.58, 0.2), 3.0)
+		if sperre > 0.0:
+			flaeche.draw_rect(Rect2(p + Vector2(0, 60.0 * (1.0 - sperre)), Vector2(68, 60.0 * sperre)), Color(0.6, 0.1, 0.1, 0.45))
+	else:
+		_schreib(p + Vector2(0, 40), taste, 28, Color(0.7, 0.7, 0.74), 68, HORIZONTAL_ALIGNMENT_CENTER)
+	flaeche.draw_rect(r, Color(0.85, 0.70, 0.35, 0.9 if not leer else 0.35), false, 2.0)
+	_schreib(p + Vector2(-10, 78), name_ if leer else taste, 13, Color(0.85, 0.85, 0.85), 88, HORIZONTAL_ALIGNMENT_CENTER)
