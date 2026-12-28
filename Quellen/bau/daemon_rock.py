@@ -4,7 +4,9 @@
 # - Schurz, Schleppe (Teil des Netzes "Daemonin", Ketten rock0..17) und der Hueftstoff dahinter fallen weg, ebenso ihre Knochen und Animationsspuren.
 # - Der Rock der Ritterin (ihre Ketten rock0..11, Gewichte wie bei ihr) wird auf Becken und Hueften der Daemonin gesetzt (eigenes Netz "Rock"),
 #   so weit nach aussen geschoben, dass er Koerper und Beine nicht durchdringt; die Seitenteile werden laenger (Ketten dort feiner unterteilt),
-#   vorne reichen die Rueschen etwas tiefer (verdecken den Ansatz ihres Body-Vorderteils).
+#   vorne reichen die Rueschen etwas tiefer und enden in einem geraden Saum mit Goldband.
+# - Koerper: unter Schurz und Schleppe fehlte Flaeche (Po, Hueften, Oberschenkel); sie wird aus der Form des Ult-Koerpers geflickt
+#   (Gewichte von dort, Hautfarbe aus der eigenen Textur). Das zerfranste Body-Vorderteil wird unter dem Saum gerade abgeschnitten.
 # - Animationen: rock<k>_0 folgt den Oberschenkeln wie bei der Ritterin (minigame/Quellen/bau/anim_neu.py), den Rest macht im Spiel die Federphysik.
 # - Neue Textur: Struktur des Ritterin-Rocks, umgefaerbt in dunkles Violett mit altgoldenen Kanten und dezentem Stoffmuster.
 import bpy, bmesh, sys, math, numpy as np
@@ -23,6 +25,7 @@ if not NUR_BILD:
     # ---------------------------------------------------------------- 1. Schurz und Schleppe entfernen
     rw=gewichte(dm,'rock'); bm=bmesh.new(); bm.from_mesh(dm.data); bm.verts.ensure_lookup_table()
     weg=[f for f in bm.faces if sum(rw[v.index]>.5 for v in f.verts)*2>len(f.verts)]
+    WEG_C=[f.calc_center_median()[:] for f in weg] # Mitten aller entfernten Flaechen (fuer das Flicken unten)
     bmesh.ops.delete(bm,geom=weg,context='FACES'); bmesh.ops.delete(bm,geom=[v for v in bm.verts if not v.link_faces],context='VERTS')
     # kleine abgetrennte Reste der Schleppe
     bm.faces.ensure_lookup_table(); seen=set(); klein=[]
@@ -35,11 +38,12 @@ if not NUR_BILD:
                 for f2 in e.link_faces:
                     if f2 not in seen: seen.add(f2); st.append(f2)
         if len(g)<40: klein+=g
+    WEG_C+=[f.calc_center_median()[:] for f in klein]
     bmesh.ops.delete(bm,geom=klein,context='FACES'); bmesh.ops.delete(bm,geom=[v for v in bm.verts if not v.link_faces],context='VERTS')
     # Rest des Schurz-Randes, der am rechten Oberschenkel innen herabhing (duenner Streifen, war bisher vom Schurz verdeckt)
     bm.verts.index_update(); P_=np.array([v.co[:] for v in bm.verts]); x_,y_,z_=P_.T
     streif=(np.abs(x_-(-.0503*z_+.0586))<.024)&(np.abs(y_-(.0193*z_-.3428))<.024)&(z_>.5)&(z_<.835)
-    st_=[f for f in bm.faces if all(streif[v.index] for v in f.verts)]; bmesh.ops.delete(bm,geom=st_,context='FACES'); bmesh.ops.delete(bm,geom=[v for v in bm.verts if not v.link_faces],context='VERTS')
+    st_=[f for f in bm.faces if all(streif[v.index] for v in f.verts)]; WEG_C+=[f.calc_center_median()[:] for f in st_]; bmesh.ops.delete(bm,geom=st_,context='FACES'); bmesh.ops.delete(bm,geom=[v for v in bm.verts if not v.link_faces],context='VERTS')
     print('ROCK Daemonin: entfernt',len(weg),'Flaechen, Reste',len(klein),'Streifen',len(st_)); bm.to_mesh(dm.data); bm.free()
     for o in [q for q in bpy.data.objects if q.type=='MESH']:
         gs=[g for g in o.vertex_groups if g.name.startswith('rock')]
@@ -50,6 +54,160 @@ if not NUR_BILD:
             if w>0: hip.add([v.index],w,'ADD'); n+=1
         for g in gs: o.vertex_groups.remove(g)
         print('ROCK Gewichte',o.name,'an hips:',n)
+    # ---------------------------------------------------------------- 1b. Vorderteil unten gerade abschneiden, Loecher im Koerper flicken
+    # Das Netz der Daemonin ist aus einem Stueck: unter Schurz und Schleppe hing auch Koerperflaeche (Po, Hueften, Oberschenkel) an den
+    # rock-Knochen und ist mit ihnen weggefallen. Geflickt wird mit der Form des Ult-Koerpers (gleiches Skelett, dessen Gewichte),
+    # knapp unter der Oberflaeche der Daemonin, in Hautfarbe aus ihrer eigenen Textur (gleiches Material, also gleiche Darstellung im Spiel).
+    from mathutils.bvhtree import BVHTree
+    from mathutils.kdtree import KDTree
+    uk=bpy.data.objects['UltKoerper']; ukm=uk.data
+    bvhU=BVHTree.FromPolygons([v.co[:] for v in ukm.vertices],[p_.vertices[:] for p_ in ukm.polygons])
+    me=dm.data
+    # a) vorne haengt der zerfranste Ansatz des Body-Vorderteils frei vor Schoss und Oberschenkeln: unter VORN_Z gerade abschneiden (liegt unter dem Rocksaum)
+    VORN_Z=.878
+    def vorn_frei(c): return c[1]<-.12 and abs(c[0]-.005)<.21 and .45<c[2]<VORN_Z+.03
+    tim=[n.image for n in me.materials[0].node_tree.nodes if n.type=='TEX_IMAGE' and n.image.name.startswith('Color')][0]
+    tw,th=tim.size; tpx=np.empty(tw*th*4,np.float32); tim.pixels.foreach_get(tpx); tpx=tpx.reshape(th,tw,4)[...,:3]
+    oim=[n.image for n in me.materials[0].node_tree.nodes if n.type=='TEX_IMAGE' and n.image.name.startswith('ORM')][0]
+    opx=np.empty(tw*th*4,np.float32); oim.pixels.foreach_get(opx); opx=opx.reshape(th,tw,4)[...,:3]
+    def texel(u,v,b=None): return (b if b is not None else tpx)[min(int(v%1*th),th-1),min(int(u%1*tw),tw-1)]
+    def ist_haut(t): return t[0]>.25 and t[0]>t[1]*1.15 and t[1]>t[2]*.9 and t[2]<t[0]*.9
+    bm=bmesh.new(); bm.from_mesh(me); uvl=bm.loops.layers.uv[0]
+    g_=[f for f in bm.faces if vorn_frei(f.calc_center_median())]
+    bmesh.ops.bisect_plane(bm,geom=list({v for f in g_ for v in f.verts})+list({e for f in g_ for e in f.edges})+g_,plane_co=(0,0,VORN_Z),plane_no=(0,0,1))
+    vf=[]
+    for f in bm.faces:
+        c=f.calc_center_median()
+        if not (vorn_frei(c) and max(v.co.z for v in f.verts)<VORN_Z+1e-5): continue
+        # frei haengender Stoff, und vorne in der Mitte (zwischen den Hueftschmuckstuecken) jeder Stoff: Fransen, Streifen, Bandenden
+        if bvhU.find_nearest(c)[3]>.008 or (abs(c[0]-.005)<.12 and not ist_haut(texel(*np.mean([l[uvl].uv[:] for l in f.loops],0)))): vf.append(f)
+    WEG_C+=[f.calc_center_median()[:] for f in vf]
+    bmesh.ops.delete(bm,geom=vf,context='FACES'); bmesh.ops.delete(bm,geom=[v for v in bm.verts if not v.link_faces],context='VERTS')
+    # nach dem Schnitt abgetrennte Kleinteile
+    bm.faces.ensure_lookup_table(); seen=set(); klein=[]
+    for f0 in bm.faces:
+        if f0 in seen: continue
+        st=[f0]; seen.add(f0); g=[]
+        while st:
+            f=st.pop(); g.append(f)
+            for e in f.edges:
+                for f2 in e.link_faces:
+                    if f2 not in seen: seen.add(f2); st.append(f2)
+        if len(g)<40: klein+=g
+    WEG_C+=[f.calc_center_median()[:] for f in klein]
+    bmesh.ops.delete(bm,geom=klein,context='FACES'); bmesh.ops.delete(bm,geom=[v for v in bm.verts if not v.link_faces],context='VERTS')
+    print('ROCK Vorderteil unten abgeschnitten bei',VORN_Z,'Flaechen',len(vf),'Kleinteile',len(klein))
+    # auf die Haut gemalte Reste des Schurzes (hellgraue Fransen-Textur) am Rand der entfernten Stellen fallen ebenfalls weg
+    # (dazu die sehr hell gemalte Haut direkt daneben, sonst bleibt zum Flicken hin eine helle Zackenkante)
+    fr_n=0
+    for _ in range(3):
+        kW0=KDTree(len(WEG_C))
+        for i,c in enumerate(WEG_C): kW0.insert(c,i)
+        kW0.balance(); bm.faces.ensure_lookup_table(); fr=[]
+        for f in bm.faces:
+            c=f.calc_center_median()
+            if not (.40<c[2]<1.10) or kW0.find(c)[2]>.02: continue
+            t=texel(*np.mean([l[uvl].uv[:] for l in f.loops],0)); lum=t@np.array([.3,.55,.15])
+            if (not ist_haut(t) and lum>.5 and t.max()-t.min()<.2) or (ist_haut(t) and lum>.70): fr.append(f)
+        WEG_C+=[f.calc_center_median()[:] for f in fr]; fr_n+=len(fr)
+        bmesh.ops.delete(bm,geom=fr,context='FACES'); bmesh.ops.delete(bm,geom=[v for v in bm.verts if not v.link_faces],context='VERTS')
+    print('ROCK aufgemalte Schurzreste und helle Kanten',fr_n)
+    # b) Stellen des Ult-Koerpers, ueber denen jetzt keine Flaeche der Daemonin liegt (nur dort, wo etwas entfernt wurde)
+    bm.verts.ensure_lookup_table(); bm.faces.ensure_lookup_table()
+    bvhD=BVHTree.FromBMesh(bm)
+    kW=KDTree(len(WEG_C))
+    for i,c in enumerate(WEG_C): kW.insert(c,i)
+    kW.balance()
+    PU=np.array([v.co[:] for v in ukm.vertices]); NU=np.array([v.normal[:] for v in ukm.vertices])
+    HAUT=[i for i,m in enumerate(ukm.materials) if m and m.name.startswith('Haut')]
+    def nimm(p_): return p_.material_index in HAUT
+    haut_v=np.zeros(len(PU),bool)
+    for p_ in ukm.polygons:
+        if nimm(p_): haut_v[list(p_.vertices)]=True
+    def deckt(p,n): # Flaeche der Daemonin auf der Normalen (6 mm aussen bis 25 mm innen), die nach aussen zeigt -> Tiefe, sonst None
+        n=Vector(n); o_=Vector(p)+n*.006; rest=.031
+        for _ in range(4):
+            h=bvhD.ray_cast(o_,-n,rest)
+            if h[0] is None: return None
+            if h[1].dot(n)>.3: return (Vector(p)-h[0]).dot(n)
+            d_=(h[0]-o_).length+1e-4; o_=o_-n*d_; rest-=d_
+            if rest<=0: return None
+        return None
+    loch=np.zeros(len(PU),bool); TIEF=np.full(len(PU),np.nan)
+    for i in np.nonzero(haut_v&(PU[:,2]>.40)&(PU[:,2]<1.16))[0]:
+        if kW.find(PU[i])[2]>.04: continue
+        t_=deckt(PU[i],NU[i])
+        if t_ is None: loch[i]=True
+        else: TIEF[i]=t_
+    nb=[[] for _ in PU]
+    for e in ukm.edges: a,b=e.vertices; nb[a].append(b); nb[b].append(a)
+    sel=loch.copy()
+    for _ in range(3):
+        s2=sel.copy()
+        for i in np.nonzero(sel)[0]: s2[nb[i]]=True
+        sel=s2&haut_v
+    FL=[p_ for p_ in ukm.polygons if nimm(p_) and all(sel[j] for j in p_.vertices)]
+    vi=sorted({j for p_ in FL for j in p_.vertices}); neu_i={j:k for k,j in enumerate(vi)}
+    # Lage: 1,5 mm unter der Daemonin, wo sie nahe ist; dazwischen glatt verteilt
+    off=np.full(len(vi),np.nan)
+    for k,j in enumerate(vi):
+        t_=TIEF[j] if not np.isnan(TIEF[j]) else deckt(PU[j],NU[j])
+        if t_ is not None: off[k]=np.clip(t_+.0015,-.006,.026)
+    nbk=[[neu_i[x] for x in nb[j] if x in neu_i] for j in vi]; fest=~np.isnan(off); o_=np.where(fest,off,0.0)
+    for _ in range(200):
+        m_=np.array([np.mean(o_[n]) if n else o_[k] for k,n in enumerate(nbk)]); o_=np.where(fest,off,m_)
+    for _ in range(3): o_=np.array([.5*o_[k]+.5*np.mean(o_[n]) if n else o_[k] for k,n in enumerate(nbk)])
+    PF=PU[vi]-NU[vi]*o_[:,None]
+    # Hautfarbe: Texel der Daemonin am Rand der Flicken, der dem Median der hautfarbenen Texel am naechsten liegt
+    uvl=bm.loops.layers.uv[0]
+    kF=KDTree(len(PF))
+    for k,c in enumerate(PF): kF.insert(c,k)
+    kF.balance(); kand=[]
+    for f in bm.faces:
+        c=f.calc_center_median()
+        if kF.find(c)[2]<.03:
+            for l in f.loops:
+                u,v=l[uvl].uv; x_=int(u%1*tw); y_=int(v%1*th); col=tpx[min(max(y_,2),th-3)-2:min(max(y_,2),th-3)+3,min(max(x_,2),tw-3)-2:min(max(x_,2),tw-3)+3].reshape(-1,3)
+                if col.std(0).max()<.03: kand.append((col.mean(0),(u,v),texel(u,v,opx)))
+    # Farbe, Rauheit und Metall (ORM) wie der Median der umliegenden Haut, sonst wirkt der Flicken im Licht anders
+    KC=np.array([c for c,_,_ in kand]); KO=np.array([o for _,_,o in kand]); haut_k=np.array([ist_haut(c) for c in KC])
+    MK=np.concatenate([KC,KO[:,1:]*np.array([.6,1.5])],1); med=np.median(MK[haut_k],0); w_=haut_k&(KO[:,0]>.97)
+    best=kand[np.nonzero(w_)[0][np.argmin(np.linalg.norm(MK[w_]-med,axis=1))]][1]
+    # Schoss: dunkler Stoff wie der Body (kein Hautflicken zwischen den Beinen)
+    dun=np.array([not ist_haut(c) and c@np.array([.3,.55,.15])<.2 and c[2]>=c[1] for c in KC]); best_d=kand[np.nonzero(dun)[0][np.argmin(np.linalg.norm(KC[dun]-np.median(KC[dun],0),axis=1))]][1] if dun.any() else best
+    bm.faces.ensure_lookup_table(); FD_=list(bm.faces)
+    def schoss(c): # zwischen den Beinen, und nur wo die Daemonin daneben dunklen Stoff hat
+        if not (abs(c[0]-.005)<.05 and -.24<c[1]<-.05 and .80<c[2]<.95): return False
+        h=bvhD.find_nearest(c)
+        if h[0] is None: return False
+        t=texel(*np.mean([l[uvl].uv[:] for l in FD_[h[2]].loops],0)); return (not ist_haut(t)) and t@np.array([.3,.55,.15])<.3
+    print('ROCK Hautfarbe',np.round(med,3),'aus',int(w_.sum()),'Texeln, UV',np.round(best,4),'Schoss UV',np.round(best_d,4))
+    # c) Flicken ins Netz der Daemonin, Gewichte vom Ult-Koerper
+    dl=bm.verts.layers.deform.verify(); ugn=[g.name for g in uk.vertex_groups]
+    for n_ in ugn:
+        if n_ not in dm.vertex_groups: dm.vertex_groups.new(name=n_)
+    gidx={n_:dm.vertex_groups[n_].index for n_ in ugn}
+    nv=[]
+    for k,j in enumerate(vi):
+        v=bm.verts.new(PF[k]); nv.append(v)
+        for e in ukm.vertices[j].groups:
+            if e.weight>1e-4: v[dl][gidx[ugn[e.group]]]=e.weight
+    for p_ in FL:
+        try: f=bm.faces.new([nv[neu_i[j]] for j in p_.vertices])
+        except ValueError: continue
+        f.material_index=0; f.smooth=True; uv_=best_d if schoss(f.calc_center_median()) else best
+        for l in f.loops: l[uvl].uv=uv_
+    # d) kleine verbliebene Schlitze (geschlossene Randschleifen bis 40 Kanten) an den entfernten Stellen zufuellen
+    re_=[e for e in bm.edges if e.is_boundary and all(.40<v.co.z<1.12 and kW.find(v.co)[2]<.04 for v in e.verts)]
+    hf=bmesh.ops.holes_fill(bm,edges=re_,sides=40)['faces']
+    for f in hf:
+        f.material_index=0; f.smooth=True
+        for l in f.loops: l[uvl].uv=best
+    if hf: bmesh.ops.triangulate(bm,faces=hf)
+    print('ROCK Schlitze zugefuellt',len(hf))
+    bm.to_mesh(me); bm.free()
+    print('ROCK Netz bereinigt (doppelte Flaechen)',me.validate(clean_customdata=False))
+    print('ROCK Flicken: Lochpunkte',int(loch.sum()),'Flaechen',len(FL),'Punkte',len(vi),'Abstand mm',np.round(np.percentile(o_,[0,50,100])*1000,1))
     hs=bpy.data.objects['Hueftstoff']; hm=hs.data; bpy.data.objects.remove(hs); bpy.data.meshes.remove(hm)
     bpy.context.view_layer.objects.active=ao; bpy.ops.object.mode_set(mode='EDIT')
     for eb in [b for b in ao.data.edit_bones if b.name.startswith('rock')]: ao.data.edit_bones.remove(eb)
@@ -207,6 +365,25 @@ if not NUR_BILD:
         gs=sorted(((e.weight,e.group) for e in v.groups),reverse=True); keep=gs[:4]; s_=sum(w for w,_ in keep) or 1
         for w,g in gs[4:]: rk.vertex_groups[g].remove([v.index])
         for w,g in keep: rk.vertex_groups[g].add([v.index],w/s_,'REPLACE')
+    # Saum vorne glatt: was vorne unter SCHNITT haengt, faellt weg (gerade Kante statt Zacken der gestreckten Rueschen)
+    SCHNITT=SAUM+.014
+    alt_P=np.array([v.co[:] for v in me.vertices]); alt_W=[[(rk.vertex_groups[e.group].name,e.weight) for e in v.groups] for v in me.vertices]
+    bm=bmesh.new(); bm.from_mesh(me)
+    bmesh.ops.bisect_plane(bm,geom=bm.verts[:]+bm.edges[:]+bm.faces[:],plane_co=(0,0,SCHNITT),plane_no=(0,0,1))
+    bm.faces.ensure_lookup_table()
+    FM=np.array([f.calc_center_median()[:] for f in bm.faces]); FZ=np.array([max(v.co.z for v in f.verts) for f in bm.faces])
+    weg_=np.nonzero((FZ<SCHNITT+1e-5)&(vorn_w(winkel(FM,cD))>.15))[0]; bm.faces.ensure_lookup_table()
+    bmesh.ops.delete(bm,geom=[bm.faces[i] for i in weg_],context='FACES'); bmesh.ops.delete(bm,geom=[v for v in bm.verts if not v.link_faces],context='VERTS')
+    bm.to_mesh(me); bm.free(); me=rk.data
+    kt2=KDTree(len(alt_P))
+    for i,c in enumerate(alt_P): kt2.insert(c,i)
+    kt2.balance(); n_=0
+    for v in me.vertices: # neue Punkte an der Schnittkante: Gewichte vom naechsten alten Punkt
+        if sum(e.weight for e in v.groups)>1e-4: continue
+        _,j,_=kt2.find(v.co); n_+=1
+        for g,w in alt_W[j]: rk.vertex_groups[g].add([v.index],w,'REPLACE')
+    print('ROCK Saum vorne geschnitten bei',round(SCHNITT,3),'Flaechen weg',len(weg_),'neue Kantenpunkte',n_)
+    VW=vorn_w(winkel(np.array([v.co[:] for v in me.vertices]),cD)); ca=me.color_attributes.new('vorn','FLOAT_COLOR','POINT'); ca.data.foreach_set('color',np.repeat(VW,4).astype(np.float32))
     rk.parent=ao; md=rk.modifiers.new('Skelett','ARMATURE'); md.object=ao
     # ---------------------------------------------------------------- 5. Animationen: rock<k>_0 folgt den Oberschenkeln teilweise (wie bei der Ritterin, anim_neu.py)
     ROCK_ANTEIL=.85 # P['skirt'] der Ritterin, die meisten Bewegungen liegen bei 0,8..0,9
@@ -264,6 +441,7 @@ if not NUR_BILD:
     neu=stoff*(1-gold[...,None])+metall*gold[...,None]
     px2=np.concatenate([neu,px[...,3:]],-1).astype(np.float32)
     FQ=bpy.data.images.new('Rock_Quelle',W_,H_i,alpha=False); FQ.colorspace_settings.name=FARBE_R.colorspace_settings.name; FQ.pixels.foreach_set(px2.ravel())
+    FS=bpy.data.images.new('Rock_QuelleStoff',W_,H_i,alpha=False); FS.colorspace_settings.name=FARBE_R.colorspace_settings.name; FS.pixels.foreach_set(np.concatenate([stoff,px[...,3:]],-1).astype(np.float32).ravel())
     GM=bpy.data.images.new('Rock_Goldmaske',W_,H_i,alpha=False); GM.colorspace_settings.name='Non-Color'; GM.pixels.foreach_set(np.concatenate([np.repeat(gold[...,None],3,-1),np.ones((H_i,W_,1))],-1).astype(np.float32).ravel())
     del px,px2,C_,neu,stoff,metall
     # neue UV-Abwicklung, Bilder backen
@@ -279,7 +457,7 @@ if not NUR_BILD:
     uvn=nt.nodes.new('ShaderNodeUVMap'); uvn.uv_map='alt'
     def tex(im):
         t=nt.nodes.new('ShaderNodeTexImage'); t.image=im; nt.links.new(uvn.outputs['UV'],t.inputs['Vector']); return t
-    tq,tg=tex(FQ),tex(GM)
+    tq,tg0,ts=tex(FQ),tex(GM),tex(FS)
     # feines Muster im Objektraum: wolkiger Schimmer und schraege Fadenlinien
     tc=nt.nodes.new('ShaderNodeTexCoord'); no=nt.nodes.new('ShaderNodeTexNoise'); no.inputs['Scale'].default_value=38; no.inputs['Detail'].default_value=4; nt.links.new(tc.outputs['Object'],no.inputs['Vector'])
     wv=nt.nodes.new('ShaderNodeTexWave'); wv.wave_type='BANDS'; wv.bands_direction='DIAGONAL'; wv.inputs['Scale'].default_value=260; wv.inputs['Distortion'].default_value=1.5; nt.links.new(tc.outputs['Object'],wv.inputs['Vector'])
@@ -289,10 +467,18 @@ if not NUR_BILD:
             if isinstance(x,(int,float)): m.inputs[i].default_value=x
             else: nt.links.new(x,m.inputs[i])
         return m.outputs[0]
+    # vorne (Attribut "vorn"): kein gestrecktes Gold, sondern Stoff und ein sauberes Goldband am geraden Saum
+    at=nt.nodes.new('ShaderNodeAttribute'); at.attribute_name='vorn'; xyz=nt.nodes.new('ShaderNodeSeparateXYZ'); nt.links.new(tc.outputs['Object'],xyz.inputs[0])
+    mr=nt.nodes.new('ShaderNodeMapRange'); nt.links.new(xyz.outputs['Z'],mr.inputs['Value']); mr.inputs['From Min'].default_value=SCHNITT+.009; mr.inputs['From Max'].default_value=SCHNITT+.015; mr.inputs['To Min'].default_value=1.0; mr.inputs['To Max'].default_value=0.0
+    vorn_f=at.outputs['Fac']; band=mathn('MULTIPLY',vorn_f,mr.outputs[0])
+    class _G: pass
+    tg=_G(); tg.outputs={'Color':mathn('ADD',mathn('MULTIPLY',tg0.outputs['Color'],mathn('SUBTRACT',1.0,vorn_f)),band)}
+    mx=nt.nodes.new('ShaderNodeMix'); mx.data_type='RGBA'; nt.links.new(vorn_f,mx.inputs['Factor']); nt.links.new(tq.outputs['Color'],mx.inputs[6]); nt.links.new(ts.outputs['Color'],mx.inputs[7])
+    mx2=nt.nodes.new('ShaderNodeMix'); mx2.data_type='RGBA'; nt.links.new(band,mx2.inputs['Factor']); nt.links.new(mx.outputs[2],mx2.inputs[6]); mx2.inputs[7].default_value=(.44,.23,.052,1.0)
     muster=mathn('ADD',mathn('MULTIPLY',mathn('SUBTRACT',no.outputs['Fac'],.5),.30),mathn('MULTIPLY',mathn('SUBTRACT',wv.outputs['Fac'],.5),.07))
     stoffanteil=mathn('SUBTRACT',1.0,tg.outputs['Color'])
     faktor=mathn('ADD',1.0,mathn('MULTIPLY',muster,stoffanteil))
-    mul=nt.nodes.new('ShaderNodeVectorMath'); mul.operation='SCALE'; nt.links.new(tq.outputs['Color'],mul.inputs[0]); nt.links.new(faktor,mul.inputs['Scale'])
+    mul=nt.nodes.new('ShaderNodeVectorMath'); mul.operation='SCALE'; nt.links.new(mx2.outputs[2],mul.inputs[0]); nt.links.new(faktor,mul.inputs['Scale'])
     em=nt.nodes.new('ShaderNodeEmission'); out=nt.nodes.new('ShaderNodeOutputMaterial'); nt.links.new(em.outputs[0],out.inputs['Surface'])
     # ORM: R=1, G=Rauheit (Stoff glaenzt satiniert, Gold glatter), B=Metall nur im Gold
     rau=mathn('ADD',mathn('MULTIPLY',tg.outputs['Color'],-.12),mathn('ADD',.46,mathn('MULTIPLY',muster,.25)))
@@ -327,7 +513,7 @@ if not NUR_BILD:
     for o in neu_o: bpy.data.objects.remove(o)
     for coll,alt_ in ((bpy.data.actions,alt[1]),(bpy.data.meshes,alt[4]),(bpy.data.armatures,alt[5]),(bpy.data.materials,alt[3]),(bpy.data.images,alt[2])):
         for x in [x for x in coll if x not in alt_ and x.users==0]: coll.remove(x)
-    for x in (mb,FQ,GM):
+    for x in (mb,FQ,GM,FS):
         try: (bpy.data.materials if x is mb else bpy.data.images).remove(x)
         except Exception: pass
     for x in [x for x in bpy.data.images if x not in alt[2] and x.name not in ('Rock_Stoff','Rock_ORM','Rock_Normal')]: bpy.data.images.remove(x)

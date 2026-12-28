@@ -22,6 +22,7 @@ const FELD_MAX := Vector3(34, 0, 20.5)
 const ANLAUF := 0.6 # Sekunden: Aufflammen und Steigen
 const KURVE := 1.7 # Sekunden fuer die weite Kurve hinter den Gegner
 const STURZ := 0.55 # Sekunden fuer den letzten Stoss von hinten
+const WARNUNG := 0.5 # erst so kurz vor dem Aufprall wird das Opfer gewarnt (Schrift und Fluegelrauschen)
 const GOLD := Color(1.0, 0.72, 0.22)
 
 enum { WEG, WARTET, FOLGT, ANGRIFF, FERTIG }
@@ -487,6 +488,10 @@ func _bezier(a: Vector3, b: Vector3, c: Vector3, d: Vector3, t: float) -> Vector
 	var u := 1.0 - t
 	return a * u * u * u + b * 3.0 * u * u * t + c * 3.0 * u * t * t + d * t * t * t
 
+## Letzte halbe Sekunde vor dem Aufprall: jetzt darf das Opfer es merken
+func _warnen() -> bool:
+	return flug_zeit >= ANLAUF + KURVE + STURZ - WARNUNG
+
 ## Ablauf des Angriffs. Antwort: schlaegt er gerade mit den Fluegeln?
 func _angriff_takt(delta: float) -> bool:
 	flug_zeit += delta
@@ -496,9 +501,9 @@ func _angriff_takt(delta: float) -> bool:
 	var t_ziel := _ziel_punkt()
 	var neu := pos
 	var schlagen := true
-	# Wind und Fluegel hoerbar machen, damit der Gegner gewarnt ist
+	# Wind und Fluegel hoerbar machen. Fuer das Opfer erst kurz vor dem Aufprall, sonst kann es zu leicht blocken.
 	rauschen -= delta
-	if rauschen <= 0.0:
+	if rauschen <= 0.0 and (ziel != _spielerin() or _warnen()):
 		rauschen = 0.32
 		TON.ort("fluegel", pos, -1.0, 0.75)
 		TON.ort("schwung_schwer", pos, -5.0, 0.7, 0.05)
@@ -1076,8 +1081,8 @@ func _malen() -> void:
 	if besitzer == s and zustand in [FOLGT, ANGRIFF]:
 		var mit_x: bool = s.FIGUREN[s.art].has("x")
 		_feld(Vector2(b.x * 0.5 + (218.0 if mit_x else 176.0), b.y - 96.0), zustand == ANGRIFF, t)
-	# Warnung, wenn der Adler auf mich zufliegt
-	if zustand == ANGRIFF and ziel == s:
+	# Warnung, wenn der Adler auf mich zufliegt (nur kurz vor dem Aufprall)
+	if zustand == ANGRIFF and ziel == s and _warnen():
 		var a := 0.6 + 0.4 * sin(t * 14.0)
 		_schreib(Vector2(0, b.y * 0.22), "Goldener Adler von hinten!  Umdrehen und blocken!", 28, Color(1.0, 0.8, 0.35, a), b.x, HORIZONTAL_ALIGNMENT_CENTER)
 

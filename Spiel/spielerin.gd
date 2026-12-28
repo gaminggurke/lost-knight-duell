@@ -16,7 +16,7 @@ const E_SCHADEN := 50 # Vorstoss (auch Sturz-E): wer im schmalen Strahl steht
 const E_DREH_SCHADEN := 10 # Drehung danach, nur ganz nah und nur wer nicht schon vom Stoss getroffen wurde
 const E_BREITE := 0.5 # so nah muss der Gegner an der Stossbahn sein (Meter, Mitte zu Mitte)
 # Taste X (je Figur, FIGUREN.*.x): Daemonenkoenigin wird unsichtbar
-const UNSICHTBAR_DAUER := 3.0
+const UNSICHTBAR_DAUER := 6.9
 # Taste X hat keine Abklingzeit: sie laedt sich durch Schwerthiebe auf, die den Gegner treffen (E, Q, Stacheln zaehlen nicht)
 const X_LADUNG := 200
 # Taste X der Ritterin: kurzes Power-up im Ult-Koerper, leuchtende Lichtstaebe in Blickrichtung
@@ -145,6 +145,7 @@ var vorgemerkt := false
 var startpunkt := Vector3.ZERO
 var spur: MeshInstance3D
 var spur_punkte: Array = []
+var spur_gold := false # finisher.gd: goldene, breitere und laenger nachleuchtende Spur (sonst wie immer)
 var hand := -1
 var wucht := 0.0
 var klinge_a := Vector3.ZERO
@@ -450,12 +451,17 @@ func _schwertspur() -> void:
 	var sh := Shader.new()
 	sh.code = """shader_type spatial;
 render_mode unshaded, blend_add, cull_disabled, depth_draw_never, shadows_disabled, fog_disabled;
+uniform float gold = 0.0; // 1 = goldene Finisher-Spur (finisher.gd)
 void fragment() {
 	// UV.x: 0 = altes Ende, 1 = an der Klinge.  UV.y: 0 = innen, 1 = Spitze
 	float laengs = smoothstep(0.0, 1.0, UV.x);
 	float quer = pow(smoothstep(0.0, 0.9, UV.y), 1.6) * (1.0 - smoothstep(0.90, 1.0, UV.y));
-	ALBEDO = mix(vec3(0.45, 0.68, 1.0), vec3(1.0), quer * laengs);
-	ALPHA = laengs * laengs * quer * 0.85;
+	vec3 normal = mix(vec3(0.45, 0.68, 1.0), vec3(1.0), quer * laengs);
+	// Gold: kraeftiger Bernstein aussen, heller Kern zur Klinge hin, deutlich heller (leuchtet)
+	float kern = pow(quer, 3.0) * laengs;
+	vec3 goldfarbe = mix(vec3(0.95, 0.42, 0.04), vec3(1.0, 0.70, 0.18), quer) * 1.35 + vec3(1.0, 0.82, 0.40) * kern * 0.9;
+	ALBEDO = mix(normal, goldfarbe, gold);
+	ALPHA = mix(laengs * laengs * quer * 0.85, laengs * (0.25 + 0.75 * quer) * 0.95, gold);
 }"""
 	var m := ShaderMaterial.new()
 	m.shader = sh
@@ -463,10 +469,10 @@ void fragment() {
 	add_child(spur)
 
 func _spur_messen() -> void:
-	if angriff_zeit < hieb.von - 0.01 or angriff_zeit > hieb.bis + 0.03:
+	if angriff_zeit < hieb.von - (0.06 if spur_gold else 0.01) or angriff_zeit > hieb.bis + (0.10 if spur_gold else 0.03):
 		return
 	var g := skelett.global_transform * skelett.get_bone_global_pose(hand)
-	var a := g * klinge_a
+	var a := g * (klinge_a.lerp(klinge_0, 0.55) if spur_gold else klinge_a) # Gold: breiter, fast die halbe Klinge
 	var b := g * klinge_b
 	if spur_punkte.is_empty() or b.distance_to(spur_punkte[-1][1]) > 0.02:
 		spur_punkte.append([a, b, 1.0, g * klinge_0])
@@ -476,7 +482,7 @@ func _drehen_zu(a: Vector3, b: Vector3, t: float) -> Vector3:
 
 func _spur_zeichnen(delta: float) -> void:
 	for p in spur_punkte:
-		p[2] -= delta / 0.075
+		p[2] -= delta / (0.26 if spur_gold else 0.075)
 	# Ein bereits unsichtbarer Punkt bleibt, damit das Ende weich auslaeuft
 	while spur_punkte.size() > 1 and spur_punkte[1][2] <= 0.0:
 		spur_punkte.pop_front()
@@ -502,7 +508,7 @@ func _spur_zeichnen(delta: float) -> void:
 			var aussen := griff + _drehen_zu(p1[1] - p1[3], p2[1] - p2[3], t)
 			# Nach hinten laeuft der Streifen spitz zu
 			im.surface_set_uv(Vector2(alter, 0.0))
-			im.surface_add_vertex(aussen.lerp(innen, alter * 0.22))
+			im.surface_add_vertex(aussen.lerp(innen, alter * (0.9 if spur_gold else 0.22)))
 			im.surface_set_uv(Vector2(alter, 1.0))
 			im.surface_add_vertex(aussen)
 	im.surface_end()
@@ -770,7 +776,7 @@ func _spezial_ende() -> void:
 	modell.rotation.y = wrapf(modell.rotation.y, -PI, PI)
 	aufgespiesst.clear()
 
-## Taste X: Faehigkeit der Figur. Daemonenkoenigin: 3 s unsichtbar (ein Angriff oder Treffer beendet es frueher).
+## Taste X: Faehigkeit der Figur. Daemonenkoenigin: 6,9 s unsichtbar (ein eigener Angriff beendet es frueher, Treffer nicht).
 ## Keine Abklingzeit: X geht nur, wenn die Ladung voll ist (X_LADUNG Hieb-Schaden am Gegner).
 func x_faehigkeit() -> void:
 	if FIGUREN[art].get("x", "") == "power":
@@ -1419,7 +1425,9 @@ func treffer(aus: Vector3, schaden := 10, schutzzeit := 1.0, hieb := false) -> S
 		_melde("getroffen", ["geblockt", aus, schutzzeit, true])
 		return "geblockt"
 	leben = maxi(0, leben - schaden)
-	_tarnung_ende()
+	# Unsichtbarkeit bleibt bei Treffern bestehen (endet nur durch eigenen Angriff oder Zeitablauf)
+	if leben <= 0:
+		_tarnung_ende()
 	if puppe:
 		puppe_rennt = 2.0
 		puppe_warte = 0.0
@@ -2171,6 +2179,8 @@ func _blitzen(sofort := false) -> void:
 	var jetzt := Time.get_ticks_msec()
 	if netz and not sofort and jetzt - _blitz_ms < 350:
 		return
+	if unsichtbar_zeit > 0.0 or tarn > 0.5:
+		return # unsichtbar: das Aufleuchten wuerde sie verraten
 	_blitz_ms = jetzt
 	if blitz == null:
 		blitz = ShaderMaterial.new()
