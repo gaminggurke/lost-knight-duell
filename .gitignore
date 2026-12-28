@@ -15,3 +15,4 @@ Quellen/entwurf_*.png
 /Quellen/*.gd
 # GodotSteam-Vorlagen (zu gross fuer GitHub, neu laden: github.com/GodotSteam/GodotSteam Release v4.24, godotsteam-g48-s165-gs424-templates.tar.xz)
 Quellen/godotsteam/
+audit_patch.log

@@ -62,7 +62,39 @@ func _ready() -> void:
 	multiplayer.peer_disconnected.connect(_peer_weg)
 	multiplayer.connection_failed.connect(_verbindung_fehlgeschlagen)
 	multiplayer.server_disconnected.connect(_host_weg)
+	if _netsock_neustart():
+		return
 	_steam_starten()
+
+## SLSsteam (Linux) laesst Steam-P2P-Verbindungen scheitern: Steam meldet dem Spiel eine andere App-ID
+## als die im Zertifikat (480), und Steams Netzwerkcode lehnt die Gegenseite dann ab ("Cert is not authorized").
+## SLSsteam bringt dafuer den Patch netsock.so mit (steamnetsock-patch). Liegt er da, startet sich das Spiel
+## einmal neu mit LD_AUDIT=netsock.so. Nur Linux, nur exportiert, nur einmal (LKD_NETSOCK verhindert Schleifen).
+func _netsock_neustart() -> bool:
+	if OS.get_name() != "Linux" or OS.has_feature("editor") or not Engine.has_singleton("Steam"):
+		return false
+	var so := OS.get_environment("HOME") + "/.config/SLSsteam/tools/netsock/netsock.so"
+	var audit := OS.get_environment("LD_AUDIT")
+	if not FileAccess.file_exists(so) or audit.contains("netsock") or OS.get_environment("LKD_NETSOCK") == "1":
+		if audit.contains("netsock"):
+			print("Netz: netsock-Patch geladen")
+		return false
+	OS.set_environment("LD_AUDIT", so if audit == "" else audit + ":" + so)
+	OS.set_environment("LKD_NETSOCK", "1")
+	var args := OS.get_cmdline_args()
+	if DisplayServer.get_name() == "headless" and not args.has("--headless"):
+		args.insert(0, "--headless")
+	var nutzer := OS.get_cmdline_user_args()
+	if not nutzer.is_empty():
+		args.append("--")
+		args.append_array(nutzer)
+	var pid := OS.create_process(OS.get_executable_path(), args)
+	if pid <= 0:
+		print("Netz: Neustart mit netsock-Patch fehlgeschlagen")
+		return false
+	print("Netz: SLSsteam gefunden, Neustart mit netsock-Patch (pid %d)" % pid)
+	get_tree().quit()
+	return true
 
 ## Steam starten, falls die GodotSteam-Vorlage verwendet wurde und Steam laeuft
 func _steam_starten() -> void:

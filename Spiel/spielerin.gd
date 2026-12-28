@@ -1134,7 +1134,7 @@ func ulti() -> void:
 func _ult_takt(delta: float) -> void:
 	ult_zeit += delta
 	var t := ult_zeit
-	schutz = maxf(schutz, 0.25)
+	# Waehrend der Ult verwundbar (machen beide die Ult, treffen sich beide)
 	block_kraft = 0.0
 	baum.set("parameters/block/blend_amount", 0.0)
 	velocity = velocity.move_toward(Vector3.ZERO, 40.0 * delta)
@@ -1240,7 +1240,7 @@ func _sturzhieb_frei(f: Vector3) -> bool:
 func _sturzhieb_takt(delta: float) -> void:
 	hieb_sturz += delta
 	hoch_vorher = true # gehaltene Leertaste loest nach der Landung keinen Sprung aus
-	schutz = maxf(schutz, 0.12)
+	# (kein Schutz mehr: wer dauernd Sprung + Hieb macht, war sonst unverwundbar)
 	fuesse.soll = 0.0
 	modell.rotation.x = lerpf(modell.rotation.x, 0.0, 1.0 - exp(-14.0 * delta))
 	var von := global_position
@@ -1353,8 +1353,10 @@ func _hieb_pruefen() -> void:
 	for f in gegner_liste():
 		if f == self or f in getroffene or not f.lebt():
 			continue
-		var u: Vector3 = f.global_position + Vector3.UP * 0.25
-		var o: Vector3 = f.global_position + Vector3.UP * 1.65
+		# Trefferzone folgt dem Modell (in der Ult schwebt sie 0,6 m ueber dem Boden)
+		var hub: float = f.modell.position.y if is_instance_valid(f.get("modell")) else 0.0
+		var u: Vector3 = f.global_position + Vector3.UP * (0.25 + hub)
+		var o: Vector3 = f.global_position + Vector3.UP * (1.65 + hub)
 		var n := Geometry3D.get_closest_points_between_segments(a, b, u, o)
 		if n[0].distance_to(n[1]) < (0.80 if hieb_nr == 3 else 0.70):
 			getroffene.append(f)
