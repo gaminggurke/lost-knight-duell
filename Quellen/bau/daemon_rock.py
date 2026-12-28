@@ -1,5 +1,5 @@
 # Daemonenkoenigin: Rock der Ritterin (mit den zwei langen Seitenteilen) statt Schurz und Schleppe.
-# Kette: daemon_anim.py -> daemon_ult.py -> daemon_wippe.py -> hier -> daemon_export.py. Aufruf: blender -b --python daemon_rock.py -- <work> [bild <ordner>]
+# Kette: daemon_anim.py -> daemon_ult.py -> daemon_wippe.py -> hier -> daemon_rock2.py -> daemon_export.py. Aufruf: blender -b --python daemon_rock.py -- <work> [bild <ordner>]
 # Liest work/daemon_wippe.blend und (nur lesend) Spiel/modelle/ritterin.glb, schreibt work/daemon_rock.blend.
 # - Schurz, Schleppe (Teil des Netzes "Daemonin", Ketten rock0..17) und der Hueftstoff dahinter fallen weg, ebenso ihre Knochen und Animationsspuren.
 # - Der Rock der Ritterin (ihre Ketten rock0..11, Gewichte wie bei ihr) wird auf Becken und Hueften der Daemonin gesetzt (eigenes Netz "Rock"),
