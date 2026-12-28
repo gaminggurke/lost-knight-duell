@@ -43,6 +43,7 @@ var lobby_id := 0
 var gegner_version := 0
 var steam = null          # das Steam-Singleton, null ohne Steam
 var steam_fehler := ""    # warum Steam nicht geht
+var steam_hinweis := ""   # Warnung, wenn Steam eine andere App-ID meldet
 
 var _ping_ab := 0.0
 var _ping_roh := -1.0
@@ -85,6 +86,13 @@ func _steam_starten() -> void:
 	steam = s
 	mein_name = str(steam.getPersonaName())
 	print("Netz: Steam bereit, angemeldet als ", mein_name)
+	# Steam-Relaisnetz schon jetzt vorbereiten, sonst dauert der erste Verbindungsaufbau lange
+	if steam.has_method("initRelayNetworkAccess"):
+		steam.initRelayNetworkAccess()
+	var app: int = int(steam.getAppID())
+	print("Netz: App-ID ", app)
+	if app != APP_ID:
+		steam_hinweis = "Achtung: Steam meldet App %d statt %d – dann findet ihr euch eventuell nicht." % [app, APP_ID]
 	steam.connect("lobby_created", _lobby_erstellt)
 	steam.connect("lobby_joined", _lobby_betreten)
 	steam.connect("lobby_match_list", _lobby_liste)
@@ -112,8 +120,16 @@ func _process(_d: float) -> void:
 			_suche_code = ""
 			_fehler("Steam antwortet nicht. Bitte nochmal versuchen.")
 		elif gegner_id == 0 and not ist_host:
+			var beim_beitreten := lobby_id == 0
+			var war_art := art
+			var mp := multiplayer.multiplayer_peer
+			print("Netz: Zeitueberschreitung, beim_beitreten=%s art=%s peer=%s status=%s" % [beim_beitreten, art,
+				mp.get_class() if mp else "-", str(mp.get_connection_status()) if mp else "-"])
 			trennen()
-			_fehler("Keine Verbindung zum Gegner möglich (Zeitüberschreitung).")
+			if war_art == "direkt" or not beim_beitreten:
+				_fehler("Keine Verbindung zum Gegner möglich (Zeitüberschreitung). Beide Spiele neu starten und nochmal versuchen.")
+			else:
+				_fehler("Steam hat beim Beitreten nicht geantwortet (Zeitüberschreitung). Nochmal versuchen.")
 	# Ping: alle 0,25 s eine kleine Nachricht mit Zeitstempel, die Gegenseite schickt sie zurueck
 	if gegner_id != 0 and jetzt > _ping_ab:
 		_ping_ab = jetzt + 0.25
@@ -153,7 +169,10 @@ func _lobby_erstellt(ergebnis: int, id: int) -> void:
 	steam.setRichPresence("connect", "+connect_lobby %d" % id)
 	var p = ClassDB.instantiate("SteamMultiplayerPeer")
 	_peer_einstellen(p)
-	var e: int = p.call("host_with_lobby", id)
+	# Einfacher Weg aus der GodotSteam-Anleitung: Host wartet, Gast verbindet sich mit dem Lobby-Besitzer.
+	# (host_with_lobby verbindet zusaetzlich von sich aus zu jedem Mitglied, dann bauen beide Seiten
+	# gleichzeitig Verbindungen auf und es kann haengen bleiben.)
+	var e: int = p.call("create_host", 0)
 	if e != OK:
 		trennen()
 		_fehler("Steam-Verbindung konnte nicht geöffnet werden (Fehler %d)." % e)
@@ -254,7 +273,12 @@ func _lobby_betreten(id: int, _rechte: int, _gesperrt: bool, antwort: int) -> vo
 	gegner_name = str(steam.getFriendPersonaName(besitzer))
 	var p = ClassDB.instantiate("SteamMultiplayerPeer")
 	_peer_einstellen(p)
-	var e: int = p.call("connect_to_lobby", id)
+	if besitzer == 0 or besitzer == int(steam.getSteamID()):
+		trennen()
+		_fehler("Der Gastgeber dieses Duells ist nicht mehr da.")
+		return
+	print("Netz: Lobby %d betreten, verbinde mit Gastgeber %d" % [id, besitzer])
+	var e: int = p.call("create_client", besitzer, 0)
 	if e != OK:
 		trennen()
 		_fehler("Verbindung zum Gastgeber konnte nicht aufgebaut werden (Fehler %d)." % e)
@@ -262,7 +286,7 @@ func _lobby_betreten(id: int, _rechte: int, _gesperrt: bool, antwort: int) -> vo
 	multiplayer.multiplayer_peer = p
 	aktiv = true
 	status = "Verbinde mit %s…" % gegner_name
-	_warte_bis = Time.get_ticks_msec() * 0.001 + 25.0
+	_warte_bis = Time.get_ticks_msec() * 0.001 + 40.0
 	geaendert.emit()
 
 ## Steam-Einladung angenommen oder "Beitreten" in der Freundesliste, waehrend das Spiel laeuft
