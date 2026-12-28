@@ -42,22 +42,97 @@ Die Ritterin wurde so gebaut, die Skripte liegen in minigame/Quellen und minigam
 Neuer Arbeitsordner: lost-knight-duell/Quellen/bau (Skripte) und …/work (Zwischenstände). Originale im Download-Ordner **nicht verändern**.
 
 1. **Vorbereiten** (`daemon_basis.py`): w3-20_sf.glb laden, richtig drehen (Blick −Y in Blender wie die Ritterin), auf 1,72 m skalieren, Füße auf z = 0, Netz bereinigen (doppelte Punkte, auf ca. 150–200 Tsd. Punkte reduzieren). Bilder von vorn, Seite und hinten zur Kontrolle.
+   **Erledigt 28.12.** → work/daemon_basis.blend (Objekt „Daemonin“, 164.846 Punkte, 330.000 Dreiecke, ein geschlossenes Stück ohne offene Kanten).
+   - Skaliert nach Kopfhöhe statt Gesamthöhe: Scheitel 1,75 m wie die Ritterin, Hörner bis 1,80 m.
+   - Gesehen: Hörner mit Anhängern (an „head“), Schwert in der rechten Hand (Spitze am Boden), linke Hand offen (Faust muss neu gebaut werden), sehr langes offenes Haar, Federn an den Schultern, vorderes Rockteil, bodenlanger Umhang plus zwei zerfetzte Seitenbahnen. Keine Flügel, sie fliegt mit dem Umhang (siehe 3.).
 2. **In Teile zerlegen** (`daemon_teile.py`): wie bei der Ritterin Körper, Kopf, Haare (Strähnen als Ketten), Rock/Umhang (Ketten), linke Hand (normal) und Faust (für E), Flügel/Hörner falls vorhanden, Schwert bzw. Waffe. Rückseite und Innenseiten prüfen: Löcher mit Haut oder Stoff schließen (wie bein.py bzw. riemen.py), Werkzeug loecher.py.
+   **Erledigt 28.12.** (daemon_masse.py = Gelenkpunkte, daemon_teile.py → work/teile.npz). 12 Teile: Kopf, Haare, Rumpf, Arme, Schwert, Schleppe (am Gürtel), Schurz, Beine, umhangR/umhangL (hängen an den Oberarmen). Offen: eigene linke Hand + Faust (für E) zusammen mit dem Schild.
 3. **Skelett und Gewichte**: dasselbe Skelett wie die Ritterin mit **denselben Knochennamen** (hips, spine, chest, brustL/R, neck, head, clav, upperarm, forearm, hand, faustL, schild, thigh, shin, foot, wingL1/2, wingR1/2, haarN_M, rockN_M). Dann laufen spielerin.gd, fussik.gd, wippe.gd und SpringBoneSimulator ohne Änderung. Knochen auf ihre Proportionen verschieben und die Gewichte automatisch setzen, danach von Hand nachbessern (Achseln, Hüfte, Knie).
+   **Erledigt 28.12.** (daemon_rig.py → work/daemon_rig.blend, 341 Knochen). Vorlage war das alte rig.py der Ritterin, wiedergefunden und gesichert als work/rig_ritterin_original.txt.
+   - **Umhang neu (28.12., Wunsch des Nutzers: keine Lücken, nicht starr, begleitet sie natürlich in der Luft).** Die alten zerfetzten Hälften sind entfernt. Neu: zwei geschlossene Tücher (Objekte UmhangR/UmhangL, eigene Textur „Umhang_Stoff“), oben an den Oberarmen fest, je 8 × 10 Stoffpunkte = Knochen `wing<S><i>_<j>` (Eltern root). Objekt „Hueftstoff“ schließt die Lücken unter dem Gürtel.
+   - Schleppe und Schurz: 18 Ketten rock0–17, bis zu 9 Glieder (die der Ritterin höchstens 5).
+   - Bewegung kommt **nicht** aus festen Animationen, sondern aus der Stoffberechnung daemon_tuch.py (Schwerkraft, Fahrtwind, Böen, Körper als Kapseln). Die Animation gibt nur die Leitkante vor: Richtung von `wing<S>2`, Größe von `wing<S>1` (1 = hängt, 1,3 = ganz offen). work/umhang.json = Befestigungspunkte.
 4. **Animationen übernehmen**: alle Aktionen der Ritterin (idle, laufen, rennen, springen, fliegen, attack1-3, block, blockhit, hit, spezial, fluegel, Ult usw.) per NLA auf das neue Skelett kopieren. Gleiche Namen, also direkt übertragbar. Prüfen, dass Schwert und Schild in der Hand bleiben.
+   **Erledigt 28.12.** (daemon_anim.py → work/daemon_anim.blend): idle, walk, run, air, fly, glide, attack1-3, fluegel, hit, death, block, blockhit, spezial, sturz, aufprall, ult.
+   - Umhang: `wgr` steuert, wie weit er sich öffnet (1,12 = hängt, 1,55 = offen), `flug` den Schlag. fly dauert 1,15 s.
+   - Prüfen mit daemon_film.py (rechnet den Stoff, Film Quellen/umhang_flug_2.mp4; 4. Angabe = Nahaufnahmen Bild:Grad:Abstand:Höhe). daemon_bild.py zeigt den Umhang ungerechnet.
+   - Fürs Spiel: daemon_tuch.py nach GDScript übertragen (SkeletonModifier3D), dafür weniger Rechenschritte nehmen und die Leistung messen; bei Bedarf zweiter Thread. Bis dahin ist der Umhang im Spiel nicht nutzbar.
+   - Offen: Haarspitzen stechen im Flug stellenweise durch den Umhang. Kleine Lücke rechte Hüfte/Oberschenkel prüfen.
 5. **Schild**: schild.glb einsetzen, auf Ritterin-Schildgröße skalieren, an den Knochen „schild“ hängen wie in bau/schild.py. Neu einfärben:
    - „Matal“ → schwarzviolettes Metall (z. B. Basisfarbe #2a1638, metallic 0,85, rough 0,35) mit dunkelgoldenen Kanten und Verzierungen (#8a6a2e) wie an ihrer Rüstung.
    - „Wood“ → dunkles, fast schwarzes Holz mit violettem Stich (#241a26, rough 0,7).
    - Vorhandene Texturen behalten (Normal/Rauheit) und nur die Farbe umfärben (Farbton verschieben, abdunkeln), damit es zu ihrer Textur passt. Vergleichsbild rendern.
+   **Erledigt 28.12.** (daemon_schild.py `<schild.glb> <work>` → work/daemon_schild.blend, work/zweihand.json).
+   - Bemalung dunkelviolett, Muster/Nieten/Buckelring dunkelgold, Holz fast schwarz, Durchmesser 0,53 m, Knochen `schild`.
+   - Linke Hand als Objekte HandL und FaustL (gespiegelte rechte Faust), FaustL nur bei E sichtbar.
+   - Objekt „Innenhaut“ (daemon_rig.py) schließt Löcher an Nacken, Schultern und Oberarmen beim Blocken. Ganz nah sieht man dort noch zackige Stoffkanten.
+   - Kette: daemon_basis → daemon_netz → daemon_teile → daemon_rig → daemon_schild → daemon_anim → daemon_film (letzte Angabe `kampf` = Quellen/schild_kampf.mp4).
 6. **Export** als work/daemon.glb → lost-knight-duell/Spiel/modelle/daemon.glb, dann Godot `--headless --import`.
 7. **Im Spiel testen**: im Trainingsmodus eine Auswahl „Ritterin / Dämonin“ (oder Umschalttaste) einbauen, damit der Nutzer sie ausprobieren kann. spielerin.gd lädt bisher fest `res://modelle/ritterin.glb`, das zu einer Variable `modell_pfad` machen. Ult-Körper (UltKoerper/UltRest) gibt es bei ihr noch nicht: ult.gd muss damit klarkommen, also den Wechsel überspringen, wenn die Knoten fehlen. Testbilder vorn, Seite und hinten beim Stehen, Laufen, Hieb, Block, E, Flug.
 
+   **Schritte 6 und 7 erledigt 28.12.**
+   - `daemon_export.py -- <work> <ziel.glb>` → work/daemon.glb → Spiel/modelle/daemon.glb (.import mit denselben Werten wie ritterin.glb, animation/fps=120).
+   - Auswahl: Hauptmenü, Knopf „Figur: …“ (menue.gd → main.gd `_figur_wechseln()` baut $Spielerin neu auf). `FIGUREN` in spielerin.gd: Name, Modell, Klingenpunkte.
+   - Spiel/umhang.gd = daemon_tuch.py in GDScript, 4 Netze (2 Umhang, Schurz, Schleppe) in 3 Hintergrund-Aufgaben, alles relativ zur Figur, Ergebnis einen Physikschritt später. Kosten: ca. 0,3 ms im Hauptprogramm, ca. 1 ms je Aufgabe. Ketten rock1–15 rechnet dieses Skript, Haare und rock0/16/17 die Federphysik.
+   - ult.gd: `verwandlung` = false bei ihr, sie behält Rüstung und Schild. Effekte noch in Gold und Blau.
+   - Karte: Kachel-Karte und Verdecker (`_verdecker()`, Occlusion Culling) aus minigame übernommen. Gezeichnete Kartendreiecke je nach Blick bis 80 % weniger, Grafikzeit auf Ultra aber nur ca. 5–10 % weniger (Bremse sind dort Schatten und Bildeffekte).
+   - Backup vor dem Umbau: Quellen/bau/bak/v1.
+   - Offen: nach der letzten Änderung (Stiefel gegen Schleppe) kein voller Grafiktest mehr, weil der Nutzer gerade spielte (Grafikspeicher voll). Beim nächsten Mal kurz nachholen.
+
+   **Ult und E violett, Ult-Verwandlung (28.12. abends)**
+   - Spiel/farbe.gd: `FARBE.violett` (aus `FIGUREN[figur].violett`) färbt Shader (`FARBE.code`) und Farben (`FARBE.c`) in spezial.gd, ult.gd und effekte.gd `_shader` um. Gold → Violett, Blau → Blauviolett. Die Ritterin bleibt gold.
+   - daemon_ult.py (Vorlage: minigame ult_kleid.py): MakeHuman-Körper (CC0, Quellen/bau/mh) an ihr Skelett angepasst, `BRUST,PO=0.8,0.5`. UltRest = Kopf, Haare, Handschuhe, Stiefel (dunkle Abschnitte am Schienbein), Schwert. Kette: daemon_anim → daemon_ult → daemon_export (lädt daemon_ult.blend).
+   - **Ult ohne Top und Hose (28.12. nachts):** `MIT_KLEIDUNG=False`: die Haut unter Top/Hose bleibt vollständig. Top, Hose und Knopf sind noch im Mesh, werden aber in der Ult über `ult_aus` ausgeblendet. Brüste und Po rund und glatt (MakeHuman-Ziele `brust`/`po`), Warzen wegglättet, Scham glatt ohne Details (so vom Nutzer entschieden: „die Scheide erstmal“ weglassen). `rumpf` interpoliert jetzt weich mit PCHIP (`kurve`), sonst entstehen Ringe/Knicke quer über den nackten Körper.
+   - **Glanz-Shader:** RUESTUNG-Shader in ult.gd hat Clearcoat für `haut` (`CLEARCOAT = 0.65 * haut`, `CLEARCOAT_ROUGHNESS`), für `Haut_Ult` `rau=0.30`, `haut=1.0`, `farbe_an=1.0`.
+   - ult.gd: `huelle` = Daemonin + Innenhaut + Hueftstoff zerspringen und kehren zurück. Schild wie bei der Ritterin, Umhang bleibt. `FIGUREN.*.ult_aus` = Materialien, die in der Ult unsichtbar sind (Ritterin: Top, Hose, Knopf; Dämonin: Top, Hose, Knopf).
+   - Ausgearbeitete anatomische Details (Warzenhöfe, Schamlippen) bleiben optional bei DeepSeek: Auftrag in **Quellen/AUFTRAG_DEEPSEEK.md** (Stand: Hauptfassung ohne diese Details ist fertig).
+   - daemon_ult_nah.py = Nahaufnahmen des Ult-Körpers.
+   - Bildtest im Spiel und Export der Spieldatei (28.12. 18:12) fertig. Backup: Quellen/bau/bak/v2; Fassung ohne Kleidung + Glanz: Quellen/bau/bak/v3.
+
+   **Hautschattierung und Orbs (28.12. abends)**
+   - Ult-Haut beider Figuren schattiert: Vertexfarben aus Quellen/bau/haut_schatten.py (Umgebungsverdeckung per Strahlen, waermere Gelenke, Rand zu UltRest weiss). Dämonin: in daemon_ult.py eingebaut. Ritterin: Quellen/bau/ritterin_schatten.py liest minigame work/ult_detail.blend (unverändert) und exportiert nach work/ritterin.glb → Spiel/modelle/ritterin.glb (alte Datei in bak/v4/ritterin_vorher.glb).
+   - ult.gd-Shader: `tiefe` (leichte Unebenheit, SSS, BACKLIGHT mit `durchlicht`), gesetzt bei `FIGUREN.*.haut_schatten`. Farbe als Uniform, weil FARBE.code vec3-Zahlen umfärbt.
+   - **Orbs** (Spiel/orbs.gd, Knoten „Orbs“ in main.gd): je 4 goldene und violette Orbs auf zufälligem Boden (Strahl von oben in FELD_MIN/MAX), Lichtsäule. Eigene Farbe (`orb_farbe()`: Ritterin gold, Dämonin violett) lädt die Ult (`ULT_ORBS = 5`, `orb()`), fremde Farbe = `treffer(…, 15)`. Neu nach 6 s. HUD: 5 Punkte im Q-Feld. E lädt weiter mit der Zeit (25 s). Training startet mit leerer Ult.
+   - Mehrspieler später: Orbs vom Host verteilen lassen.
+   - Backup: Quellen/bau/bak/v4.
+
+   **Duell-Grundlagen (28.12. abends)**
+   - spielerin.gd: `art` = Figur der Instanz (statisch `figur` = Auswahl im Menü), `puppe` = Übungsgegner (keine Kamera/Steuerung, `_puppe_weg` läuft um den Startpunkt, Gruppe „gegner“, Töne über TON.ort via `_ton`). main.gd `_puppe_neu/_puppe_weg/_puppe_besiegt` (andere Figur, 3 s nach dem Besiegen zurück). HUD: Leiste rechts (`hud.gegner`).
+   - Schaden: Hieb 8 (`getroffen` → `treffer(…, 8, 0.35)`), E 30 im schmalen Strahl (`E_BREITE 0.5`, nur Höhen-Zielhilfe bei <10° Abweichung), Drehung 10 bis 2,2 m (spezial.gd RADIUS 2.2, Bahn schmaler), Sturz-E 30 bis 1,6 m. `treffer(aus, schaden, schutzzeit)`.
+   - Q (ult.gd): alle 0,2 s ein gezielter Pfeil aus dem Himmelskreis in einer Bezierkurve zum Gegner (folgt bis zur Hälfte, fliegt durch Ruinen bis zum Zielpunkt), je 5, höchstens 45 inkl. Finale. Test: stehend 45, rennend ~15. Lichtregen im Kreis nur Optik.
+   - X (`FIGUREN.*.x`): Dämonin `unsichtbar` 3 s, Abklingzeit 15 s; Angriff oder Treffer beendet es. GeometryInstance3D.transparency (Gegner 1.0, sich selbst 0.85), Schatten aus, Zielhilfen/Q ignorieren Unsichtbare (`sichtbar()`). HUD-Feld X (Auge). Ritterin X: Nutzer sagt es noch.
+   - Mehrspieler später: FARBE.violett ist noch global (statisch), für zwei Spieler je Figur machen.
+   - Backup vorher: bak/v5, nachher: bak/v6.
+
+   **Kollision, 1000 Leben, X der Ritterin (28.12. abends)**
+   - Kämpferinnen kollidieren miteinander (`collision_mask = 1 | 2` in spielerin.gd, Ebene 2). strahl() und Orb-Strahlen sehen nur die Karte (Maske 1).
+   - `MAX_LEBEN = 1000`. Schadenswerte noch unverändert (Hieb 8, E 30, Q bis 45, Orb 15, Stachel 3). Mit dem Nutzer abstimmen, ob sie mitwachsen sollen.
+   - Ritterin X = `power`: 6 s im Ult-Körper (ult.gd `power(an)`: Hülle/Schild weg, UltKoerper/UltRest an, Splitter), alle 0,2 s ein goldener Stachel abwechselnd von den Knochen brustL/brustR in Blickrichtung (32 m/s, 3 Schaden, Wände stoppen ihn). Abklingzeit 20 s, kein Schild währenddessen, Q oder Neustart beenden es. HUD-Feld X mit goldenen Stacheln.
+   - Backup: bak/v7.
+
+   **Vier Agenten (28.12. abends): Power-up-Effekt, X-Ladung, Q auf den Gegner, Adler, Karte/Leistung**
+   - power.gd: Power-up der Ritterin reißt die Rüstung der oberen Hälfte entlang einer goldenen Naht zur Seite auf (eigene Shader-Kopien von RUESTUNG, stellt die Ult-Materialien exakt wieder her). Aufrufe aus spielerin.gd: an/aus/sofort_aus.
+   - X ohne Abklingzeit: `x_ladung` bis `X_LADUNG = 200`, nur durch Hiebtreffer und Sturzhieb. Stacheln = helle Lichtstäbe (10 Schaden, 22 m/s). blick.gd neigt den Oberkörper mit der Kamera, Figur schaut beim Power-up in Kamerarichtung, Kamera 0,6 m über die rechte Schulter.
+   - Q: Kreis Radius 4,5 um den nächsten Gegner, folgt ihm bis HAGEL; Salve 5×5 sicher, danach Regen nur im Kreis, max 45. Steckende Lichtpfeile versinken nach 5–8 s (nur Optik).
+   - adler.gd: ein Adler pro Runde (zufällig, auch obere Ebenen), F rekrutieren, folgt, Y = Angriff in Kurve von hinten, MAX_LEBEN/3 Schaden, Blocken zerschellt ihn. Modell modelle/adler.glb (Quelle unbekannt, Tripo/Sketchfab? Credits offen).
+   - karte.gd/hintergrund.gd: Abendsonne, Himmel-Shader mit Bergen, Dunst im Abgrund, 4 Fackeln, Glut. Leistung: Reflexionsatlas 4 Sonden, Texturen VRAM-komprimiert, Ultra-Schatten 4096, SSR aus. VRAM ~2 GB → ~1 GB, FPS +30 %. RAM unverändert ~3 GB (Treiber).
+   - Nachbesserung: Sonnenschatten ohne light_angular_distance (verrutschte beim Drehen), blend_splits. Karten-Texturen auf Ultra wieder die alten unkomprimierten (Kopien in modelle/ultra/ mit alten Importeinstellungen, Tausch in GRAFIK.karten_texturen()), unter Ultra komprimiert.
+   - Nutzerwunsch: Power-up-Stäbe fliegen in IHRE Blickrichtung (Modell vorn, waagerecht), Kamera frei, kein Mitdrehen/Mitneigen (blick.gd aus), keine Schulterverschiebung. Adler kleiner (GROESSE 1.05, kreist niedrig), erscheint nur in 7 m am Kartenrand, bevorzugt Stellen mit vielen Mauern (versteckt).
+   - Gesamttest beider Figuren ok (X, Adler 333, Q), Export 28.12. abends. Backup: bak/v8 (vorher), bak/v9 (nachher).
+
+   **Mehrspieler (28.12. abends, Agenten N1 + N2)**
+   - Steam über GodotSteam 4.24 (Export-Vorlagen mit Modul in Quellen/godotsteam/, App-ID 480 per steam_appid.txt). netz.gd (Autoload Netz): Steam-Lobby mit 6-Zeichen-Code + Kennzeichen, Einladen, Beitreten per Code/Einladung/+connect_lobby, Direkt per IP (ENet, Port 24680), Ping, Figurwahl, Start → Main.duell_beginnen. menue.gd: „Online-Duell“, Lobby-Seite.
+   - sync.gd (Main/Sync): eigene Figur lokal, Zustand 60 Hz unreliable mit Zeitstempel, Interpolationspuffer 55–160 ms; Ereignisse reliable; Treffer „Schützin hat recht“, Opfer entscheidet Block; Host verteilt Orbs/Adler; Best of 5. Farben je Instanz. halt() online nur leicht.
+   - Schaden: E 50, Q bis 100 (Pfeil 10, Finale 20).
+   - Export: Linux + Windows (Export/Windows), Zips für den Mitspieler. Getestet nur über ENet lokal; echte Steam-Lobby erstellt/gefunden. Problem: SLSsteam beim Nutzer meldet AppID 2386720 statt 480 → Code-Suche mit Freund evtl. nicht möglich.
+   - Backup: bak/v10 (vorher), bak/v11.
+
 ### Danach (spätere Schritte, Nutzer sagt Details)
-8. **Extra-Attacken** für das Duell: Nutzer beschreibt sie später.
+8. **Spezialattacken mit X** für das Duell: Nutzer beschreibt sie als Nächstes.
 9. **Mehrspieler**: „Lobby erstellen“ zeigt einen Code, der andere gibt den Code ein → Match. **5 Runden**, wer mehr Runden gewinnt, gewinnt das Spiel. Gegnerische Lebensleiste rechts im HUD.
    - Übers Internet braucht es einen Vermittler: z. B. Godot WebRTC mit kleinem Signalisierungsserver oder ENet mit Relay. Für einen Code ohne eigenen Server eventuell einen kostenlosen Dienst. Vorher mit dem Nutzer klären (Kosten, ob nur im Heimnetz).
    - Treffer zwischen Spielern: `treffer(aus, schaden)` existiert schon, Hiebe müssen statt der Gruppe „gegner“ auch die andere Spielfigur finden (Gruppe „gegner“ für die Gegnerfigur setzen und `lebt()`/`treffer()` bereitstellen).
-   - Ult-Ladung im Duell: durch Schaden statt durch Kills (z. B. 100 Schaden ausgeteilt = voll).
+   - Ult-Ladung: über Orbs (erledigt, orbs.gd).
 
 ## 4. Werkzeuge und Befehle
 - **Godot 4.8 Flatpak** für das Duell: `flatpak run --filesystem=/var/home/cornichon/Downloads/lost-knight-duell org.godotengine.Godot --headless --path . --import` (im Ordner Spiel). Für Ritterin-Dateien zusätzlich `--filesystem=/var/home/cornichon/Downloads/minigame`.

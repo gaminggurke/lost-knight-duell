@@ -12,6 +12,12 @@ var schrift: Font
 var tw: Tween
 var blende: ColorRect
 
+const ORBS := preload("res://orbs.gd")
+var gegner: Node = null # Uebungspuppe bzw. spaeter der andere Spieler: Leiste rechts
+var sync: Node = null # Online-Duell (sync.gd): Rundenstand oben in der Mitte
+var gegner_name := "" # Online: Name der Gegnerin ueber ihrer Leiste
+var ping := -1 # Online: Ping in ms (klein oben rechts), -1 = unbekannt
+
 func _ready() -> void:
 	schrift = ThemeDB.fallback_font
 	schaden = ColorRect.new()
@@ -93,15 +99,48 @@ func _schreib(p: Vector2, t: String, g: int, f := Color.WHITE, breit := -1.0, au
 
 func _malen() -> void:
 	var b := flaeche.size
-	_leiste(Vector2(40, 74), "Ritterin", float(spielerin.leben) / spielerin.MAX_LEBEN, false)
+	_leiste(Vector2(40, 74), spielerin.FIGUREN[spielerin.art].name, float(spielerin.leben) / spielerin.MAX_LEBEN, false)
+	if is_instance_valid(gegner):
+		var gn: String = gegner.FIGUREN[gegner.art].name
+		if sync and sync.aktiv:
+			# Online duerfen beide dieselbe Figur spielen: die Leiste traegt darum auch den Namen
+			gn = "%s (%s)" % [gegner_name if gegner_name != "" else "Gegnerin", gn]
+		_leiste(Vector2(b.x - 560, 74), gn, float(gegner.leben) / gegner.MAX_LEBEN, true)
+	if sync and sync.aktiv:
+		_runden(b)
+	# Unsichtbar: leichter violetter Schleier am Bildrand
+	if spielerin.tarn > 0.0:
+		for i in 6:
+			flaeche.draw_rect(Rect2(Vector2.ZERO, b).grow(-i * 14.0), Color(0.45, 0.15, 0.75, 0.05 * spielerin.tarn), false, 14.0)
+	var mit_x: bool = spielerin.FIGUREN[spielerin.art].has("x")
 	var y := b.y - 96.0
-	var x := b.x * 0.5 - 160.0
+	var x := b.x * 0.5 - (202.0 if mit_x else 160.0)
+	if mit_x:
+		_x_feld(Vector2(x + 336, y))
 	_fluegel_feld(Vector2(x, y))
 	x += 84.0
 	var schild: float = spielerin.block_pause / spielerin.BLOCK_ABKLINGZEIT
 	_feld(Vector2(x, y), "Rechtsklick", "Schild", schild, spielerin.blockt)
 	_spezial_feld(Vector2(x + 84, y))
 	_ult_feld(Vector2(x + 168, y))
+
+## Online-Duell: Rundenstand oben in der Mitte (eigene Punkte links), darunter Siegpunkte (Best of 5), Ping oben rechts
+func _runden(b: Vector2) -> void:
+	var p: Array = sync.meine_punkte()
+	var m := Vector2(b.x * 0.5, 0)
+	flaeche.draw_rect(Rect2(m + Vector2(-92, 50), Vector2(184, 62)), Color(0.03, 0.03, 0.05, 0.6))
+	flaeche.draw_rect(Rect2(m + Vector2(-92, 50), Vector2(184, 62)), Color(0.85, 0.70, 0.35, 0.8), false, 2.0)
+	_schreib(m + Vector2(-92, 96), "%d : %d" % [p[0], p[1]], 40, Color(1.0, 0.92, 0.72), 184, HORIZONTAL_ALIGNMENT_CENTER)
+	_schreib(m + Vector2(-92, 44), "Runde %d" % maxi(1, sync.runde), 16, Color(0.9, 0.88, 0.82), 184, HORIZONTAL_ALIGNMENT_CENTER)
+	for s in 2:
+		for i in sync.SIEGE:
+			var q := m + Vector2((-70.0 + i * 14.0) if s == 0 else (42.0 + i * 14.0), 124)
+			if i < p[s]:
+				flaeche.draw_circle(q, 5.0, Color(1.0, 0.78, 0.32))
+			else:
+				flaeche.draw_arc(q, 4.5, 0.0, TAU, 14, Color(0.8, 0.78, 0.72, 0.8), 1.5, true)
+	if ping >= 0:
+		_schreib(Vector2(b.x - 160, 30), "Ping %d ms" % ping, 15, Color(0.75, 1.0, 0.75) if ping < 80 else (Color(1.0, 0.9, 0.5) if ping < 160 else Color(1.0, 0.55, 0.5)), 140, HORIZONTAL_ALIGNMENT_RIGHT)
 
 ## Lebensleiste: rot gefuellt, der gerade verlorene Teil leuchtet kurz hell nach
 var nachlauf := {}
@@ -145,10 +184,10 @@ func _fluegel_feld(p: Vector2) -> void:
 	flaeche.draw_rect(r, Color(0.85, 0.70, 0.35, 0.9), false, 2.0)
 	_schreib(p + Vector2(-10, 78), "Leertaste", 13, Color(0.85, 0.85, 0.85), 88, HORIZONTAL_ALIGNMENT_CENTER)
 
-## Ult: fuellt sich mit jedem besiegten Gegner, strahlt wenn sie bereit ist
+## Ult: fuellt sich mit jedem Orb der eigenen Farbe, strahlt wenn sie bereit ist
 func _ult_feld(p: Vector2) -> void:
 	var r := Rect2(p, Vector2(68, 60))
-	var k: float = float(spielerin.ult_ladung) / spielerin.ULT_KILLS
+	var k: float = float(spielerin.ult_ladung) / spielerin.ULT_ORBS
 	var an: bool = spielerin.ult_zeit > 0.0
 	var bereit := k >= 1.0
 	var t := Time.get_ticks_msec() * 0.001
@@ -169,7 +208,15 @@ func _ult_feld(p: Vector2) -> void:
 	flaeche.draw_arc(Vector2.ZERO, 27.0, 0.0, TAU, 40, f, 2.5, true)
 	flaeche.draw_set_transform(Vector2.ZERO)
 	if not bereit and not an:
-		_schreib(p + Vector2(0, 41), "%d/%d" % [spielerin.ult_ladung, spielerin.ULT_KILLS], 22, Color.WHITE, 68, HORIZONTAL_ALIGNMENT_CENTER)
+		# ein Punkt je Orb, gefuellt in der eigenen Farbe
+		var oc: Color = ORBS.FARBEN[spielerin.orb_farbe()]
+		for i in spielerin.ULT_ORBS:
+			var q := p + Vector2(10 + i * 12, 52)
+			if i < spielerin.ult_ladung:
+				flaeche.draw_circle(q, 6.0, Color(oc, 0.35))
+				flaeche.draw_circle(q, 4.0, oc.lightened(0.3))
+			else:
+				flaeche.draw_arc(q, 4.0, 0.0, TAU, 16, Color(0.7, 0.7, 0.75, 0.8), 1.5, true)
 	flaeche.draw_rect(r, Color(1.0, 0.80, 0.38, 1.0), false, 3.0 if bereit else 2.0)
 	_schreib(p + Vector2(-10, 78), "Q", 13, Color(1.0, 0.85, 0.5) if bereit else Color(0.85, 0.85, 0.85), 88, HORIZONTAL_ALIGNMENT_CENTER)
 
@@ -199,6 +246,59 @@ func _spezial_feld(p: Vector2) -> void:
 	flaeche.draw_rect(r, Color(0.95, 0.76, 0.35, 1.0), false, 2.0)
 	_schreib(p + Vector2(-10, 78), "E", 13, Color(0.85, 0.85, 0.85), 88, HORIZONTAL_ALIGNMENT_CENTER)
 
+## Taste X: Daemonenkoenigin Auge (durchgestrichen, wenn unsichtbar), Ritterin goldene Stacheln (Power-up).
+## Keine Abklingzeit: fuellt sich von unten in der Figurfarbe mit Hieb-Schaden am Gegner, leuchtet pulsierend wenn voll
+func _x_feld(p: Vector2) -> void:
+	var r := Rect2(p, Vector2(68, 60))
+	var power: bool = spielerin.FIGUREN[spielerin.art].get("x", "") == "power"
+	var an: bool = spielerin.unsichtbar_zeit > 0.0 or spielerin.power_zeit > 0.0
+	var k: float = clampf(float(spielerin.x_ladung) / spielerin.X_LADUNG, 0.0, 1.0)
+	var voll := k >= 1.0 and not an
+	var t := Time.get_ticks_msec() * 0.001
+	var m := p + Vector2(34, 26)
+	var tn := Color(1.0, 0.68, 0.22) if power else Color(0.62, 0.26, 1.0)
+	var rand := Color(0.95, 0.76, 0.35) if power else Color(0.75, 0.55, 0.95)
+	if voll:
+		for i in 4:
+			flaeche.draw_rect(r.grow(3.0 + i * 3.0 + 2.0 * sin(t * 5.0)), Color(tn, 0.17 - i * 0.037))
+	flaeche.draw_rect(r, Color(0.05, 0.06, 0.08, 0.62))
+	if an:
+		flaeche.draw_rect(r, Color(tn, 0.35 + 0.1 * sin(t * 6.0)))
+	else:
+		# Fuellung von unten, oben eine helle Kante
+		var h := 60.0 * k
+		flaeche.draw_rect(Rect2(p + Vector2(0, 60.0 - h), Vector2(68, h)), Color(tn, 0.40 + (0.18 * sin(t * 5.0) if voll else 0.0)))
+		if k > 0.0 and k < 1.0:
+			flaeche.draw_rect(Rect2(p + Vector2(0, 60.0 - h), Vector2(68, 2)), Color(tn.lightened(0.5), 0.9))
+	var hell := voll or an
+	if power:
+		# goldene Stacheln strahlenfoermig
+		var g := Color(1.0, 0.86, 0.48) if hell else Color(1.0, 0.82, 0.4).lerp(Color(0.45, 0.45, 0.48), 0.55)
+		for i in 8:
+			var w := TAU * i / 8.0 + (t * 1.5 if an else (t * 0.6 if voll else 0.0))
+			var rr := Vector2(cos(w), sin(w))
+			var lg := 20.0 + (2.0 * sin(t * 6.0 + i) if voll else 0.0)
+			flaeche.draw_colored_polygon(PackedVector2Array([m + rr * 7.0 + rr.orthogonal() * 3.0, m + rr * lg, m + rr * 7.0 - rr.orthogonal() * 3.0]), g)
+		flaeche.draw_circle(m, 6.0, g)
+	else:
+		var f := Color(0.94, 0.86, 1.0) if hell else Color(0.62, 0.55, 0.70)
+		var auge := PackedVector2Array()
+		for i in 25:
+			var a := PI * i / 24.0
+			auge.append(m + Vector2(-cos(a) * 20.0, -sin(a) * 10.0))
+		for i in 25:
+			var a := PI * i / 24.0
+			auge.append(m + Vector2(cos(a) * 20.0, sin(a) * 10.0))
+		flaeche.draw_polyline(auge, f, 2.5, true)
+		flaeche.draw_circle(m, 5.5, f)
+		if an:
+			flaeche.draw_line(m + Vector2(-18, 13), m + Vector2(18, -13), Color(1.0, 0.85, 1.0), 3.0)
+	if an:
+		_schreib(p + Vector2(0, 56), "%.1f" % (spielerin.power_zeit if power else spielerin.unsichtbar_zeit), 16, Color.WHITE, 68, HORIZONTAL_ALIGNMENT_CENTER)
+	else:
+		_schreib(p + Vector2(0, 56), "%d/%d" % [spielerin.x_ladung, spielerin.X_LADUNG], 14, Color(1.0, 0.95, 0.8) if voll else Color(0.9, 0.9, 0.92), 68, HORIZONTAL_ALIGNMENT_CENTER)
+	flaeche.draw_rect(r, rand if not voll else rand.lightened(0.3), false, 3.0 if voll else 2.0)
+	_schreib(p + Vector2(-10, 78), "X", 13, rand.lightened(0.3) if voll else Color(0.85, 0.85, 0.85), 88, HORIZONTAL_ALIGNMENT_CENTER)
 func _feld(p: Vector2, taste: String, name_: String, sperre: float, an: bool, leer := false) -> void:
 	var r := Rect2(p, Vector2(68, 60))
 	flaeche.draw_rect(r, Color(0.05, 0.06, 0.08, 0.62))

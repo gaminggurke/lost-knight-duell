@@ -1,0 +1,11 @@
+# Export fuers Spiel (Kette: daemon_anim.py -> daemon_ult.py -> hier). Aufruf: blender -b --python daemon_export.py -- <work> <ziel.glb>
+import bpy,sys
+W,ZIEL=sys.argv[sys.argv.index('--')+1:][:2]
+bpy.ops.wm.open_mainfile(filepath=W+'/daemon_ult.blend') # mit Ult-Koerper (daemon_ult.py)
+for i in bpy.data.images: # das Schild ist klein, 1024 reichen
+    if (i.name.startswith('Schild_') or i.name.startswith('Image_')) and i.size[0]>1024: i.scale(1024,1024)
+ao=bpy.data.objects['Skelett']
+for t in ao.animation_data.nla_tracks: t.mute=False
+for o in bpy.data.objects: o.hide_set(False); o.select_set(o.type in ('MESH','ARMATURE'))
+bpy.context.view_layer.objects.active=ao
+bpy.ops.export_scene.gltf(filepath=ZIEL,use_selection=True,export_animation_mode='NLA_TRACKS',export_yup=True,export_image_format='AUTO',export_force_sampling=True,export_optimize_animation_size=True,export_optimize_animation_keep_anim_armature=True,export_tangents=False,export_vertex_color='ACTIVE')

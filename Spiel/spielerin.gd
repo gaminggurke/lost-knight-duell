@@ -8,8 +8,24 @@ const EFFEKTE := preload("res://effekte.gd")
 const SPEZIAL := preload("res://spezial.gd")
 const ULT := preload("res://ult.gd")
 const TON := preload("res://ton.gd")
-const ULT_KILLS := 10 # so viele Gegner laden die Ult auf
+const ULT_ORBS := 5 # so viele Orbs der eigenen Farbe laden die Ult auf (orbs.gd)
 const SPEZIAL_ABKLINGZEIT := 25.0
+# Duell-Schaden (Lebensleiste 100)
+const HIEB_SCHADEN := 8
+const E_SCHADEN := 50 # Vorstoss (auch Sturz-E): wer im schmalen Strahl steht
+const E_DREH_SCHADEN := 10 # Drehung danach, nur ganz nah und nur wer nicht schon vom Stoss getroffen wurde
+const E_BREITE := 0.5 # so nah muss der Gegner an der Stossbahn sein (Meter, Mitte zu Mitte)
+# Taste X (je Figur, FIGUREN.*.x): Daemonenkoenigin wird unsichtbar
+const UNSICHTBAR_DAUER := 3.0
+# Taste X hat keine Abklingzeit: sie laedt sich durch Schwerthiebe auf, die den Gegner treffen (E, Q, Stacheln zaehlen nicht)
+const X_LADUNG := 200
+# Taste X der Ritterin: kurzes Power-up im Ult-Koerper, leuchtende Lichtstaebe in Blickrichtung
+const POWER_DAUER := 6.0
+const STACHEL_SCHADEN := 10
+const STACHEL_TAKT := 0.2
+const STACHEL_TEMPO := 22.0
+const STACHEL_RADIUS := 0.35 # Trefferradius
+const STACHEL_LEBEN := 1.5 # Sekunden, danach verglueht der Stab
 const STURZ_AB := 0.40 # so lange holt sie in der Luft aus
 const STURZ_TEMPO := 36.0
 const HIEBSTURZ_AB := 0.17 # kurzes Ausholen beim Sturzhieb, danach zeigt das Schwert nach unten
@@ -23,7 +39,10 @@ const SPEZIAL_DAUER := 2.12
 const STOSS_TEMPO := 25.0
 const FUSS := preload("res://fussik.gd")
 const WIPPE := preload("res://wippe.gd")
-const MAX_LEBEN := 100 # Duell: lange Lebensleiste statt Herzen
+const BLICK := preload("res://blick.gd")
+const UMHANG := preload("res://umhang.gd")
+const FARBE := preload("res://farbe.gd")
+const MAX_LEBEN := 1000 # Duell: lange Lebensleiste
 const BLOCK_ABKLINGZEIT := 1.5
 const FLUG := 4.2
 const FLUG_SCHNELL := 7.0
@@ -41,6 +60,24 @@ const RENNEN := 4.4
 const SPRUNG := 5.9
 const MAUS := 0.0025
 const OBERKOERPER := ["spine", "chest", "neck", "head", "clav", "upperarm", "forearm", "hand", "wing"]
+
+# Auswaehlbare Kaempferinnen. Klinge in der Ruhelage des Modells: 10 cm vor der Spitze, am Griff, Spitze
+const FIGUREN := {
+	"ritterin": {"name": "Ritterin", "modell": "res://modelle/ritterin.glb",
+		"klinge_a": Vector3(-0.483, 0.105, 0.392), "klinge_0": Vector3(-0.335, 0.86, 0.185), "klinge_b": Vector3(-0.503, 0.012, 0.419),
+		"koerper": "Ritterin", "ult_aus": ["Stoff_Top", "Stoff_Hose", "Knopf"], "haut_schatten": true, "x": "power"},
+	"daemon": {"name": "Dämonenkönigin", "modell": "res://modelle/daemon.glb",
+		"klinge_a": Vector3(-0.511, 0.101, 0.414), "klinge_0": Vector3(-0.438, 0.846, 0.331), "klinge_b": Vector3(-0.520, 0.002, 0.425),
+		# Ult: zerspringt mit dem Koerper; ult_aus = Materialien im Ult-Koerper, die waehrend der Ult unsichtbar sind
+		"koerper": "Daemonin", "huelle": ["Innenhaut", "Hueftstoff"], "ult_aus": ["Stoff_Top", "Stoff_Hose", "Knopf"], "violett": true, "haut_schatten": true, "x": "unsichtbar"},
+}
+static var figur := "ritterin" # Auswahl im Hauptmenue (die gespielte Figur)
+var art := "" # Figur dieser Instanz (leer = figur). Die Uebungspuppe ist die jeweils andere.
+var puppe := false # Uebungsgegner im Training: laeuft allein herum, keine Steuerung, keine Kamera
+var netz := false # Netz-Gegnerin im Online-Duell: Figur der anderen Spielerin, Zustand kommt aus sync.gd
+var sync: Node = null # Online-Duell: Abgleich (sync.gd). Die eigene Figur meldet ihm ihre Aktionen.
+var violett := false # Effektfarbe dieser Figur (farbe.gd), vor jedem Bild wieder gesetzt
+static var geladen := {} # bleibt im Speicher, damit der Wechsel schnell geht
 
 var modell: Node3D
 var skelett: Skeleton3D
@@ -78,11 +115,15 @@ var getroffene: Array = []
 var fluegel_spuren: Array = []
 var fuesse: SkeletonModifier3D
 var wippe: SkeletonModifier3D
+var blick: SkeletonModifier3D # Oberkoerper folgt waehrend des Power-ups dem Blick nach oben/unten
+var umhang: SkeletonModifier3D # nur bei der Daemonenkoenigin
 var traegheit: Node3D
 var klinge_0 := Vector3.ZERO
 var zoom := 3.6
 var kamera_yaw := 0.0
 var kamera_pitch := -0.15
+var ult_hub := 0.0 # Ult mit Bannkreis beim Gegner: Kamera etwas hoeher, damit man ueber sie hinweg den Kreis sieht
+var schulter := 0.0 # Power-up: Kamera rueckt ueber die rechte Schulter, damit man die Lichtstaebe fliegen sieht
 var angriff_zeit := 0.0
 var naechster_angriff := 1
 var hieb: Dictionary = HIEBE[0]
@@ -120,8 +161,18 @@ var hieb_weg := 0.0
 var hieb_ziel: Node3D
 var ult_zeit := 0.0
 var ult_ladung := 0
+var unsichtbar_zeit := 0.0
+var x_ladung := 0 # Hieb-Schaden seit dem letzten X (voll bei X_LADUNG)
+var tarn := 0.0 # 0 sichtbar, 1 unsichtbar (weich ueberblendet)
+var _tarn_netze: Array = []
+var power_zeit := 0.0
+var stachel_takt := 0.0
+var stachel_seite := 0
+var stacheln: Array = [] # {k: Node3D, v: Vector3, zeit: float, ring: Node3D, funken: CPUParticles3D}
+static var _stachel_teile := {} # Netze und Materialien der Lichtstaebe, einmal gebaut
 var ult_blitz := 0.0
 var ult_effekt: Node3D
+var power_effekt: Node3D # power.gd: Aufreiss-Effekt des Power-ups (Taste X der Ritterin)
 
 func start(p: Vector3) -> void:
 	startpunkt = p
@@ -129,8 +180,17 @@ func start(p: Vector3) -> void:
 
 func _ready() -> void:
 	_form(0.27, 1.72)
-
-	modell = load("res://modelle/ritterin.glb").instantiate()
+	collision_mask = 1 | 2 # Karte und die andere Kaempferin: man laeuft nicht durcheinander durch
+	if art == "":
+		art = figur
+	if puppe or netz:
+		add_to_group("gegner")
+	# Effekte entstehen in der Farbe dieser Figur, auch bei Puppe und Netz-Gegnerin
+	violett = FIGUREN[art].get("violett", false)
+	FARBE.violett = violett
+	if not geladen.has(art):
+		geladen[art] = load(FIGUREN[art].modell)
+	modell = geladen[art].instantiate()
 	add_child(modell)
 	skelett = modell.find_children("*", "Skeleton3D", true, false)[0]
 
@@ -149,15 +209,22 @@ func _ready() -> void:
 	kamera.near = 0.08
 	kamera.far = 1500
 	arm.add_child(kamera)
-	kamera.make_current()
+	if not puppe and not netz:
+		kamera.make_current()
 
 	_animationen()
 	skelett.modifier_callback_mode_process = Skeleton3D.MODIFIER_CALLBACK_MODE_PROCESS_PHYSICS
 	fuesse = FUSS.new()
 	fuesse.einrichten(self, skelett)
+	# Reihenfolge: Blick vor Haarphysik und Wippe, beide arbeiten auf der geneigten Brust weiter
+	blick = BLICK.new()
+	blick.einrichten(self, skelett)
 	_physik_knochen()
 	wippe = WIPPE.new()
 	wippe.einrichten(self, skelett)
+	if skelett.find_bone("wingR0_0") >= 0:
+		umhang = UMHANG.new()
+		umhang.einrichten(self, skelett)
 	_schwertspur()
 	hand_alt = modell.find_child("HandL", true, false)
 	hand_neu = modell.find_child("FaustL", true, false)
@@ -168,6 +235,10 @@ func _ready() -> void:
 	ult_effekt = ULT.new()
 	add_child(ult_effekt)
 	ult_effekt.einrichten(self, klinge_0, klinge_b)
+	power_effekt = preload("res://power.gd").new()
+	add_child(power_effekt)
+	power_effekt.einrichten(self)
+	FARBE.violett = FIGUREN[figur].get("violett", false) # wieder die Farbe der eigenen Figur
 # ---------------------------------------------------------------- Animation
 const LAGEN := ["idle", "walk", "run", "air", "fly", "glide", "death"]
 
@@ -311,7 +382,7 @@ func _physik_knochen() -> void:
 	var ketten: Array = []
 	for b in skelett.get_bone_count():
 		var n := skelett.get_bone_name(b)
-		if (n.begins_with("haar") or n.begins_with("rock")) and n.ends_with("_0"):
+		if (n.begins_with("haar") or n.begins_with("rock")) and n.ends_with("_0") and not (art == "daemon" and UMHANG.eigene(n.trim_suffix("_0"))):
 			ketten.append(n.trim_suffix("_0"))
 	sim.setting_count = ketten.size()
 	for i in ketten.size():
@@ -360,9 +431,9 @@ func _kapsel(sim: Node3D, von: String, bis: String, r: float) -> void:
 func _schwertspur() -> void:
 	hand = skelett.find_bone("handR")
 	var inv := skelett.get_bone_global_rest(hand).affine_inverse()
-	klinge_a = inv * Vector3(-0.483, 0.105, 0.392) # nur die letzten 10 cm der Klinge
-	klinge_0 = inv * Vector3(-0.335, 0.86, 0.185)
-	klinge_b = inv * Vector3(-0.503, 0.012, 0.419)
+	klinge_a = inv * FIGUREN[art].klinge_a # nur die letzten 10 cm der Klinge
+	klinge_0 = inv * FIGUREN[art].klinge_0
+	klinge_b = inv * FIGUREN[art].klinge_b
 	skelett.skeleton_updated.connect(_spur_messen)
 	spur = MeshInstance3D.new()
 	spur.top_level = true
@@ -453,6 +524,8 @@ func _unhandled_input(ev: InputEvent) -> void:
 				besondere_attacke()
 			KEY_Q:
 				ulti()
+			KEY_X:
+				x_faehigkeit()
 
 ## Taste E: Schild auf den Ruecken, Schwert beidhaendig, Vorstoss und Drehung
 func besondere_attacke() -> void:
@@ -466,9 +539,10 @@ func besondere_attacke() -> void:
 	blockt = false
 	fliegt = false
 	stoss = Vector3.ZERO
+	_tarnung_ende()
 	spezial_zeit = 0.0001
 	spezial_pause = SPEZIAL_ABKLINGZEIT
-	TON.spiel("e_laden", -4.0, 1.0, 0.0)
+	_ton("e_laden", -4.0, 1.0, 0.0)
 	# Auch bei einem kleinen Huepfer gilt noch der Schutz vor dem Abgrund
 	spezial_boden = boden or not strahl(global_position + Vector3.UP * 0.7, global_position + Vector3.DOWN * 2.5).is_empty()
 	aufgespiesst.clear()
@@ -488,25 +562,23 @@ func besondere_attacke() -> void:
 				sturz = true
 				sturz_ziel = q
 	baum.set("parameters/%s/request" % ("sturz" if sturz else "spezial"), AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
+	_melde("e", [sturz])
+
 func _spezial_ziel() -> Vector3:
-	# Blickrichtung der Kamera, bei einem Gegner in der Naehe genau auf ihn zu
+	# Genau in Blickrichtung der Kamera: man muss selbst zielen (schmaler Strahl).
+	# Nur die Hoehe passt sie an, wenn ein Gegner fast genau im Blick ist (z. B. in der Luft)
 	var r := Vector3(-sin(kamera_yaw), 0, -cos(kamera_yaw))
-	var wert := 0.80
-	var bestes := r
-	for g in get_tree().get_nodes_in_group("gegner"):
-		if not g.lebt():
+	for g in gegner_liste():
+		if g == self or not g.lebt() or not g.sichtbar():
 			continue
 		var d: Vector3 = g.global_position - global_position
 		var f := Vector3(d.x, 0, d.z)
-		if f.length() > 10.0 or f.length() < 0.3:
+		if f.length() > 12.0 or f.length() < 0.3 or r.dot(f.normalized()) < 0.985:
 			continue
-		var w := r.dot(f.normalized()) - f.length() * 0.01
-		if w > wert:
-			wert = w
-			bestes = f.normalized()
-			if absf(d.y) > 0.9:
-				bestes = (f + Vector3.UP * clampf(d.y, -f.length() * 0.7, f.length() * 0.7)).normalized()
-	return bestes
+		if absf(d.y) > 0.9:
+			var waag := r * f.length()
+			return (waag + Vector3.UP * clampf(d.y, -f.length() * 0.7, f.length() * 0.7)).normalized()
+	return r
 
 func dreh_fortschritt(t: float) -> float:
 	var k := clampf((t - SPEZIAL.DREH) / (SPEZIAL.DREH_ENDE - SPEZIAL.DREH), 0.0, 1.0)
@@ -522,8 +594,8 @@ func _spezial_takt(delta: float) -> void:
 	spezial_zeit += delta
 	var t := spezial_zeit
 	if vorher_t < SPEZIAL.STOSS and t >= SPEZIAL.STOSS:
-		TON.spiel("e_stoss", -1.0, 1.0, 0.03)
-		TON.spiel("frau_e", -3.0, 1.0, 0.02)
+		_ton("e_stoss", -1.0, 1.0, 0.03)
+		_ton("frau_e", -3.0, 1.0, 0.02)
 	if t < 1.8:
 		schutz = maxf(schutz, 0.15)
 	if t < 0.68:
@@ -576,25 +648,23 @@ func _spezial_takt(delta: float) -> void:
 	if t >= SPEZIAL.STOSS and t < SPEZIAL.DREH:
 		wucht = maxf(wucht, 0.8)
 		if not gebremst or t < 0.955:
-			_aufspiessen(von - flach * 0.3, spezial_richtung * 1.7, 1.25)
+			_aufspiessen(von - flach * 0.3, spezial_richtung * 1.7, E_BREITE)
 	# --- Drehung: alles im Umkreis
 	if vorher_t < SPEZIAL.DREH and t >= SPEZIAL.DREH:
 		wucht = 2.6
 		halt(0.07, 0.3)
-		TON.spiel("e_dreh", -2.0, 1.0, 0.03)
+		_ton("e_dreh", -2.0, 1.0, 0.03)
 	if t >= SPEZIAL.DREH and t < SPEZIAL.DREH_ENDE + 0.05:
 		var weit := TAU * dreh_fortschritt(t) + 0.5
-		for g in get_tree().get_nodes_in_group("gegner"):
-			if not g.lebt():
+		for g in gegner_liste():
+			if g == self or not g.lebt() or g in aufgespiesst:
 				continue
 			var d: Vector3 = g.global_position - global_position
 			var f := Vector3(d.x, 0, d.z)
 			var hinter := fposmod(atan2(f.x, f.z) - winkel, TAU)
-			if g in aufgespiesst:
-				if dreh_fortschritt(t) > 0.35:
-					g.toeten(modell.global_basis.z.rotated(Vector3.UP, 0.4 * aufgespiesst.find(g)), 7.5)
-			elif f.length() < SPEZIAL.RADIUS + 0.7 and absf(d.y) < 2.4 and hinter < weit:
-				g.toeten(f.normalized(), 6.5)
+			if f.length() < SPEZIAL.RADIUS and absf(d.y) < 2.0 and hinter < weit:
+				aufgespiesst.append(g)
+				schlag(g, global_position, E_DREH_SCHADEN, 0.4)
 				wucht = maxf(wucht, 1.6)
 		for x in get_tree().get_nodes_in_group("federn"):
 			if x.global_position.distance_to(global_position + Vector3.UP) < SPEZIAL.RADIUS:
@@ -615,8 +685,8 @@ func _sturz_takt(delta: float) -> void:
 			spezial_zeit = SPEZIAL.STOSS + 0.001
 			_sturz_zielen()
 			sturz_weg = 0.0
-			TON.spiel("e_stoss", -3.0, 1.0, 0.03)
-			TON.spiel("frau_sturz", -3.0, 1.0, 0.02)
+			_ton("e_stoss", -3.0, 1.0, 0.03)
+			_ton("frau_sturz", -3.0, 1.0, 0.02)
 	else:
 		# Der Effekt bleibt im Vorstoss stehen, bis der Boden da ist
 		spezial_zeit = minf(spezial_zeit + delta, 0.95)
@@ -640,7 +710,7 @@ func _sturz_takt(delta: float) -> void:
 	global_position += rest.limit_length(schritt)
 	sturz_weg += schritt
 	_traegheit_folgen(global_position - von, false)
-	_aufspiessen(von, Vector3.DOWN * 0.4, 1.7)
+	_aufspiessen(von, Vector3.DOWN * 0.4, 0.9)
 	if global_position.distance_to(sturz_ziel) < 0.02:
 		_aufprall()
 
@@ -662,25 +732,27 @@ func _aufprall() -> void:
 	wucht = 3.6
 	halt(0.09)
 	effekt.aufprall(global_position)
-	TON.spiel("e_aufprall", 0.0, 1.0, 0.03)
-	for g in get_tree().get_nodes_in_group("gegner"):
-		if g.lebt() and not g in aufgespiesst and g.global_position.distance_to(global_position) < 2.4:
-			var r: Vector3 = g.global_position - global_position
-			g.toeten(Vector3(r.x, 0, r.z).normalized(), 7.0)
+	_ton("e_aufprall", 0.0, 1.0, 0.03)
+	_melde("e_aufprall", [global_position])
+	for g in gegner_liste():
+		if g != self and g.lebt() and not g in aufgespiesst and g.global_position.distance_to(global_position) < 1.6:
+			aufgespiesst.append(g)
+			schlag(g, global_position, E_SCHADEN, 0.6)
 
+## Vorstoss: trifft nur, wer im schmalen Strahl steht (Abstand zur Stossbahn unter "weite"), jeden nur einmal
 func _aufspiessen(von: Vector3, nach: Vector3, weite: float) -> void:
-	for g in get_tree().get_nodes_in_group("gegner"):
-		if not g.lebt() or g in aufgespiesst:
+	for g in gegner_liste():
+		if g == self or not g.lebt() or g in aufgespiesst:
 			continue
-		var m: Vector3 = g.global_position + Vector3.UP
-		var n := Geometry3D.get_closest_point_to_segment(m, von + Vector3.UP, global_position + Vector3.UP + nach)
-		if n.distance_to(m) < weite:
-			if aufgespiesst.size() < 3:
-				if g.aufspiessen(self, aufgespiesst.size()):
-					aufgespiesst.append(g)
-			else:
-				g.toeten(Vector3(spezial_richtung.x, 0, spezial_richtung.z).normalized().rotated(Vector3.UP, randf_range(-0.9, 0.9)), 6.0)
+		var u: Vector3 = g.global_position + Vector3.UP * 0.3
+		var o: Vector3 = g.global_position + Vector3.UP * 1.5
+		var n := Geometry3D.get_closest_points_between_segments(von + Vector3.UP, global_position + Vector3.UP + nach, u, o)
+		if n[0].distance_to(n[1]) < weite:
+			aufgespiesst.append(g)
+			schlag(g, global_position, E_SCHADEN, 0.6)
+			_ton("treffer_schwer", -2.0, 1.0, 0.07)
 			wucht = 2.0
+			halt(0.07)
 
 func _spezial_ende() -> void:
 	sturz = false
@@ -689,20 +761,352 @@ func _spezial_ende() -> void:
 	hand_neu.visible = false
 	hand_alt.visible = true
 	modell.rotation.y = wrapf(modell.rotation.y, -PI, PI)
-	for g in aufgespiesst:
-		if is_instance_valid(g) and g.lebt():
-			g.toeten(modell.global_basis.z, 5.0)
 	aufgespiesst.clear()
 
-## Taste Q: Ult, laedt sich durch getoetete Gegner auf
-func kill() -> void:
-	if ult_zeit <= 0.0:
-		if ult_ladung == ULT_KILLS - 1:
-			TON.spiel("q_bereit", -5.0, 1.0, 0.0)
-		ult_ladung = mini(ult_ladung + 1, ULT_KILLS)
+## Taste X: Faehigkeit der Figur. Daemonenkoenigin: 3 s unsichtbar (ein Angriff oder Treffer beendet es frueher).
+## Keine Abklingzeit: X geht nur, wenn die Ladung voll ist (X_LADUNG Hieb-Schaden am Gegner).
+func x_faehigkeit() -> void:
+	if FIGUREN[art].get("x", "") == "power":
+		_power_start()
+		return
+	if FIGUREN[art].get("x", "") != "unsichtbar":
+		return
+	if not lebt() or x_ladung < X_LADUNG or ult_zeit > 0.0 or unsichtbar_zeit > 0.0:
+		return
+	unsichtbar_zeit = UNSICHTBAR_DAUER
+	x_ladung = 0
+	_tarn_effekt()
+	_melde("x")
+
+func _tarn_effekt() -> void:
+	_ton("seele", -3.0, 0.55, 0.0)
+	EFFEKTE.stoss(get_parent(), global_position + Vector3.UP * 1.0, Color(0.35, 0.12, 0.55), 44, 2.6, 0.14, false)
+	EFFEKTE.stoss(get_parent(), global_position + Vector3.UP * 1.0, Color(0.70, 0.35, 1.0), 20, 4.0, 0.05)
+
+## Ein Schwerthieb hat wirklich getroffen: laedt X auf (nicht waehrend X laeuft)
+func _x_laden(schaden: int) -> void:
+	if unsichtbar_zeit > 0.0 or power_zeit > 0.0 or x_ladung >= X_LADUNG:
+		return
+	x_ladung = mini(X_LADUNG, x_ladung + schaden)
+	if x_ladung >= X_LADUNG:
+		_ton("q_bereit", -6.0, 1.35, 0.0)
+
+## Ritterin: Ruestung springt ab, 6 s im Ult-Koerper, leuchtende Lichtstaebe fliegen in Blickrichtung
+func _power_start() -> void:
+	if not lebt() or x_ladung < X_LADUNG or ult_zeit > 0.0 or power_zeit > 0.0 or spezial_zeit > 0.0:
+		return
+	power_zeit = POWER_DAUER
+	x_ladung = 0
+	stachel_takt = 0.35
+	power_effekt.an()
+	wucht = maxf(wucht, 1.5)
+	_ton("e_laden", -4.0, 1.3, 0.0)
+	_melde("x")
+
+func _power_ende() -> void:
+	if power_zeit <= 0.0:
+		return
+	power_zeit = 0.0
+	power_effekt.aus()
+	_ton("fluegel_falten", -6.0, 1.2, 0.05)
+	_melde("x_ende")
+
+## Zielpunkt der Kamera: worauf die Bildmitte zeigt (Wand oder weit weg)
+func _kamera_ziel() -> Vector3:
+	var kp := kamera.global_position
+	var kv := -kamera.global_basis.z
+	var h := strahl(kp + kv * 0.5, kp + kv * 60.0)
+	return h.position if h else kp + kv * 60.0
+
+func _stachel_schiessen(delta: float) -> void:
+	stachel_takt -= delta
+	if stachel_takt > 0.0:
+		return
+	stachel_takt = STACHEL_TAKT
+	stachel_seite = 1 - stachel_seite
+	var b := skelett.find_bone("brustL" if stachel_seite == 0 else "brustR")
+	if b < 0:
+		return
+	var pose := skelett.global_transform * skelett.get_bone_global_pose(b)
+	var vor := modell.global_basis.z.normalized()
+	# vor der Brust starten, damit der Stab nie durch den eigenen Koerper fliegt
+	var p := pose.origin + vor * 0.16
+	# Die Staebe fliegen dorthin, wohin SIE schaut (nicht die Kamera): man kann sie dabei von vorn ansehen
+	var ziel := Vector3(vor.x, 0.0, vor.z).normalized()
+	ziel = ziel.rotated(Vector3.UP, randf_range(-0.012, 0.012)).normalized()
+	p += ziel * 0.08
+	var k := _stachel_bauen()
+	get_parent().add_child(k)
+	k.global_transform = Transform3D(_zeigt(ziel), p)
+	stacheln.append({"k": k, "v": ziel * STACHEL_TEMPO, "zeit": 0.0, "ring": k.get_node("Ring"), "schweif": k.get_node("Schweif"), "funken": k.get_node("Funken")})
+	_ton("feder_wurf", -9.0, 1.45, 0.08)
+	_ton("e_stoss", -20.0, 2.2, 0.1)
+
+## Ein Lichtstab: heller abgerundeter Kern, Gluehhuelle, Schein, Schweif, Runenring, Funkenspur und kleines Licht.
+## Netze und Materialien werden nur einmal gebaut und von allen Staeben geteilt.
+func _stachel_bauen() -> Node3D:
+	var t := _stachel_teile
+	if t.is_empty():
+		var kern := CapsuleMesh.new()
+		kern.radius = 0.04
+		kern.height = 0.42
+		kern.radial_segments = 12
+		kern.rings = 4
+		kern.material = _stachel_mat("""render_mode unshaded, cull_back, shadows_disabled, fog_disabled;
+void fragment() {
+	float m = clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0);
+	ALBEDO = mix(vec3(1.0, 0.66, 0.22) * 3.2, vec3(1.0, 0.97, 0.90) * 6.0, pow(m, 1.2));
+}""")
+		t.kern = kern
+		var huelle := CapsuleMesh.new()
+		huelle.radius = 0.11
+		huelle.height = 0.62
+		huelle.radial_segments = 16
+		huelle.rings = 6
+		huelle.material = _stachel_mat("""render_mode unshaded, blend_add, cull_back, depth_draw_never, shadows_disabled, fog_disabled;
+void fragment() {
+	float m = clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0);
+	float rand = pow(1.0 - m, 4.0); // feine helle Kante (Fresnel)
+	float fl = 0.85 + 0.15 * sin(TIME * 47.0 + UV.y * 30.0);
+	ALBEDO = mix(vec3(1.0, 0.55, 0.12), vec3(1.0, 0.90, 0.62), m) * (pow(m, 2.0) * 1.7 + rand * 1.3) * fl;
+	ALPHA = 1.0;
+}""")
+		t.huelle = huelle
+		var schein := QuadMesh.new()
+		schein.size = Vector2(1.5, 1.5)
+		schein.material = _stachel_mat("""render_mode unshaded, blend_add, cull_disabled, depth_draw_never, shadows_disabled, fog_disabled;
+void vertex() {
+	MODELVIEW_MATRIX = VIEW_MATRIX * mat4(INV_VIEW_MATRIX[0], INV_VIEW_MATRIX[1], INV_VIEW_MATRIX[2], MODEL_MATRIX[3]);
+	// in der Ferne waechst der Schein mit, damit der Stab im Bild nie zu klein wird
+	VERTEX *= clamp(length((MODELVIEW_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz) / 7.0, 1.0, 2.3);
+}
+void fragment() {
+	vec2 q = (UV - 0.5) * 2.0; float r = length(q);
+	float strahl = exp(-abs(q.y) * 70.0) * exp(-abs(q.x) * 2.6) * 0.9 + exp(-abs(q.x) * 70.0) * exp(-abs(q.y) * 4.5) * 0.4;
+	float f = exp(-r * r * 9.0) * 0.85 + exp(-r * r * 60.0) * 1.6 + strahl;
+	ALBEDO = mix(vec3(1.0, 0.55, 0.14), vec3(1.0, 0.95, 0.82), clamp(f - 0.6, 0.0, 1.0)) * 1.6;
+	ALPHA = clamp(f, 0.0, 1.0) * smoothstep(1.0, 0.7, r);
+}""")
+		t.schein = schein
+		# Schweif: Band hinter dem Stab (lokal -Y), dreht sich um die Flugachse zur Kamera
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var e := [[Vector3(-0.5, 0, 0), Vector2(0, 0)], [Vector3(0.5, 0, 0), Vector2(1, 0)], [Vector3(0.5, -1, 0), Vector2(1, 1)], [Vector3(-0.5, -1, 0), Vector2(0, 1)]]
+		for i in [0, 1, 2, 0, 2, 3]:
+			st.set_uv(e[i][1])
+			st.add_vertex(e[i][0])
+		var band := st.commit()
+		band.surface_set_material(0, _stachel_mat("""render_mode unshaded, blend_add, cull_disabled, depth_draw_never, shadows_disabled, fog_disabled, skip_vertex_transform;
+instance uniform float lang = 0.0;
+void vertex() {
+	vec3 achse = normalize((MODELVIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+	vec3 mitte = (MODELVIEW_MATRIX * vec4(0.0, VERTEX.y * lang - 0.12, 0.0, 1.0)).xyz;
+	vec3 seite = normalize(cross(achse, mitte) + vec3(0.0001, 0.0, 0.0));
+	VERTEX = mitte + seite * VERTEX.x * 0.34 * (1.0 - UV.y * 0.75) * clamp(length(mitte) / 7.0, 1.0, 2.0);
+	NORMAL = vec3(0.0, 0.0, 1.0);
+}
+void fragment() {
+	float x = abs(UV.x - 0.5) * 2.0; float y = UV.y;
+	float kern = exp(-x * x * 28.0); float schein = exp(-x * x * 4.0) * 0.55;
+	float fl = 0.75 + 0.25 * sin(y * 40.0 - TIME * 60.0);
+	ALBEDO = mix(vec3(1.0, 0.50, 0.10) * 1.8, vec3(1.0, 0.95, 0.80) * 3.0, kern * (1.0 - y));
+	ALPHA = clamp((kern + schein * fl) * pow(1.0 - y, 1.7), 0.0, 1.0) * smoothstep(1.0, 0.8, x) * step(0.01, lang);
+}"""))
+		t.band = band
+		var ring := QuadMesh.new()
+		ring.size = Vector2(0.52, 0.52)
+		ring.orientation = PlaneMesh.FACE_Y
+		ring.material = _stachel_mat("""render_mode unshaded, blend_add, cull_disabled, depth_draw_never, shadows_disabled, fog_disabled;
+void fragment() {
+	vec2 p = (UV - 0.5) * 2.0; float r = length(p); float a = atan(p.y, p.x);
+	float ringe = exp(-pow((r - 0.86) * 30.0, 2.0)) * 1.3 + exp(-pow((r - 0.50) * 38.0, 2.0)) * 0.8;
+	float w = (a + TIME * 7.0) / TAU * 10.0;
+	float zeichen = step(0.18, fract(w)) * step(fract(w), 0.82) * step(0.5, fract(w * 2.0 + floor(w) * 0.37));
+	float runen = zeichen * smoothstep(0.58, 0.62, r) * smoothstep(0.78, 0.74, r);
+	float f = ringe + runen * 1.1 + exp(-r * r * 12.0) * 0.25;
+	ALBEDO = mix(vec3(1.0, 0.58, 0.16), vec3(1.0, 0.95, 0.80), clamp(ringe, 0.0, 1.0)) * 2.2;
+	ALPHA = clamp(f, 0.0, 1.0) * smoothstep(1.0, 0.94, r);
+}""")
+		t.ring = ring
+		var funke := BoxMesh.new()
+		funke.size = Vector3(0.014, 0.10, 0.014)
+		var fm := StandardMaterial3D.new()
+		fm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		fm.albedo_color = Color(2.6, 1.8, 0.75)
+		funke.material = fm
+		t.funke = funke
+		var ku := Curve.new()
+		ku.add_point(Vector2(0, 1))
+		ku.add_point(Vector2(1, 0))
+		t.kurve = ku
+	var k := Node3D.new()
+	k.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+	for n in [["Kern", t.kern], ["Huelle", t.huelle], ["Schein", t.schein], ["Schweif", t.band]]:
+		var i := MeshInstance3D.new()
+		i.name = n[0]
+		i.mesh = n[1]
+		i.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		i.extra_cull_margin = 3.0
+		k.add_child(i)
+	var r := MeshInstance3D.new()
+	r.name = "Ring"
+	r.mesh = t.ring
+	r.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	r.position.y = 0.02
+	k.add_child(r)
+	var l := OmniLight3D.new()
+	l.light_color = Color(1.0, 0.78, 0.42)
+	l.light_energy = 2.2
+	l.omni_range = 3.6
+	l.light_specular = 0.6
+	k.add_child(l)
+	var c := CPUParticles3D.new()
+	c.name = "Funken"
+	c.amount = 26
+	c.lifetime = 0.42
+	c.local_coords = false
+	c.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+	c.emission_sphere_radius = 0.05
+	c.direction = Vector3.DOWN
+	c.spread = 28.0
+	c.initial_velocity_min = 0.8
+	c.initial_velocity_max = 3.2
+	c.gravity = Vector3(0, -5.0, 0)
+	c.damping_min = 2.0
+	c.damping_max = 5.0
+	c.set_particle_flag(CPUParticles3D.PARTICLE_FLAG_ALIGN_Y_TO_VELOCITY, true)
+	c.scale_amount_curve = t.kurve
+	c.scale_amount_min = 0.5
+	c.mesh = t.funke
+	c.position.y = -0.18
+	k.add_child(c)
+	return k
+
+func _stachel_mat(code: String) -> ShaderMaterial:
+	var s := Shader.new()
+	s.code = "shader_type spatial;\n" + code
+	var m := ShaderMaterial.new()
+	m.shader = s
+	return m
+
+func _zeigt(r: Vector3) -> Basis:
+	var x := r.cross(Vector3.UP if absf(r.y) < 0.95 else Vector3.RIGHT).normalized()
+	return Basis(x, r, x.cross(r))
+
+func _stacheln_fliegen(delta: float) -> void:
+	var bleibt := []
+	for q in stacheln:
+		var k: Node3D = q.k
+		var a := k.global_position
+		var b: Vector3 = a + q.v * delta
+		q.zeit += delta
+		var weg: bool = q.zeit > STACHEL_LEBEN
+		if weg:
+			_stachel_ende(q, a, -q.v.normalized(), 0)
+		if not weg:
+			for g in gegner_liste():
+				if g == self or not g.lebt():
+					continue
+				var n := Geometry3D.get_closest_points_between_segments(a, b, g.global_position + Vector3.UP * 0.2, g.global_position + Vector3.UP * 1.6)
+				if n[0].distance_to(n[1]) < STACHEL_RADIUS:
+					schlag(g, n[0], STACHEL_SCHADEN, 0.0)
+					_stachel_ende(q, n[0], -q.v.normalized(), 2)
+					weg = true
+					break
+		if not weg:
+			var h := strahl(a, b + q.v.normalized() * 0.2)
+			if h:
+				_stachel_ende(q, h.position, h.normal, 1)
+				weg = true
+		if not weg:
+			k.global_position = b
+			q.schweif.set_instance_shader_parameter("lang", minf(q.zeit * STACHEL_TEMPO * 0.9, 3.2))
+			q.ring.rotate_object_local(Vector3.UP, delta * 9.0)
+			var s := 1.0 + 0.12 * sin(q.zeit * 30.0)
+			q.ring.scale = Vector3(s, 1.0, s)
+			bleibt.append(q)
+	stacheln = bleibt
+
+## Stab verschwindet: art 0 = verglueht in der Luft, 1 = Wand, 2 = Gegner getroffen
+func _stachel_ende(q: Dictionary, p: Vector3, n: Vector3, art_: int) -> void:
+	var k: Node3D = q.k
+	var c: CPUParticles3D = q.funken
+	# Die Funkenspur darf noch ausklingen, alles andere ist sofort weg
+	for x in k.get_children():
+		if x != c:
+			x.visible = false
+	c.emitting = false
+	get_tree().create_timer(0.5).timeout.connect(k.queue_free)
+	var w := get_parent()
+	var gold := Color(1.0, 0.74, 0.30)
+	if art_ == 0:
+		EFFEKTE.stoss(w, p, gold, 10, 1.6, 0.04)
+		return
+	ult_effekt._stern(p, 2.4 if art_ == 2 else 1.6, 0.22 if art_ == 2 else 0.18)
+	EFFEKTE.funken(w, p, n, gold, 22 if art_ == 2 else 16, 8.0, 65.0)
+	EFFEKTE.stoss(w, p, Color(1.0, 0.88, 0.6), 18, 3.6, 0.05)
+	_stachel_welle(p, n, 1.4 if art_ == 2 else 1.0, art_ == 1)
+	var l := OmniLight3D.new()
+	l.light_color = Color(1.0, 0.78, 0.42)
+	l.omni_range = 4.5
+	l.light_energy = 5.0
+	w.add_child(l)
+	l.global_position = p + n * 0.25
+	var tw := l.create_tween()
+	tw.tween_property(l, "light_energy", 0.0, 0.28)
+	tw.tween_callback(l.queue_free)
+	if art_ == 1:
+		TON.ort("q_pfeil", p, -14.0, 1.5, 0.15)
+
+## Lichtwelle beim Aufprall, quer zur Flugrichtung; an Waenden bleibt ein gluehender Fleck kurz zurueck
+func _stachel_welle(p: Vector3, n: Vector3, g: float, wand: bool) -> void:
+	var m := EFFEKTE._shader("stachel_welle", """uniform float t = 0.0; uniform float fleck = 0.0;
+void fragment() {
+	vec2 q = (UV - 0.5) * 2.0; float r = length(q); float R = 1.0 - pow(1.0 - min(t * 2.2, 1.0), 3.0);
+	float welle = exp(-pow((r - R * 0.9) * 14.0, 2.0)) * clamp(1.0 - t * 2.0, 0.0, 1.0);
+	float glut = exp(-r * r * 22.0) * fleck * pow(clamp(1.0 - t, 0.0, 1.0), 1.5);
+	ALBEDO = mix(vec3(1.0, 0.55, 0.12) * 2.0, vec3(1.0, 0.94, 0.78) * 3.0, clamp(welle + glut - 0.4, 0.0, 1.0));
+	ALPHA = clamp(welle + glut, 0.0, 1.0) * step(r, 1.0);
+}""")
+	m.set_shader_parameter("fleck", 1.0 if wand else 0.0)
+	var i := EFFEKTE._platte(get_parent(), Vector2(g, g), m, false)
+	var z := n.normalized()
+	var x := z.cross(Vector3.UP if absf(z.y) < 0.95 else Vector3.RIGHT).normalized()
+	i.global_transform = Transform3D(Basis(x, z.cross(x), z), p + z * 0.03)
+	EFFEKTE._ablauf(i, m, 1.1 if wand else 0.45)
+func sichtbar() -> bool:
+	return unsichtbar_zeit <= 0.0
+
+func _tarnung_ende() -> void:
+	if unsichtbar_zeit > 0.0 or tarn > 0.5:
+		_tarn_ende_effekt()
+		_melde("tarn_ende")
+	unsichtbar_zeit = 0.0
+
+func _tarn_ende_effekt() -> void:
+	_ton("fluegel_falten", -6.0, 0.8, 0.05)
+	EFFEKTE.stoss(get_parent(), global_position + Vector3.UP * 1.0, Color(0.70, 0.35, 1.0), 24, 3.0, 0.06)
+
+## Hieb eines Gegners (gleiche Schnittstelle wie frueher bei den Zombies)
+## Antwort wie treffer(): "getroffen", "geblockt" oder "nichts"
+func getroffen(von: Vector3, _zug: Vector3, _punkt: Vector3, _schaden = 0, _kraft = 0.0) -> String:
+	return treffer(von, HIEB_SCHADEN, 0.35, true)
+
+## Farbe der Orbs, die sie sammeln darf (Ritterin gold, Daemonenkoenigin violett)
+func orb_farbe() -> String:
+	return "violett" if FIGUREN[art].get("violett", false) else "gold"
+
+## Taste Q: Ult, laedt sich durch Orbs der eigenen Farbe auf. Antwort: wurde der Orb genommen?
+func orb() -> bool:
+	if ult_zeit > 0.0 or ult_ladung >= ULT_ORBS:
+		return false
+	ult_ladung += 1
+	if ult_ladung == ULT_ORBS:
+		_ton("q_bereit", -5.0, 1.0, 0.0)
+	return true
 
 func ulti() -> void:
-	if not lebt() or not steuerbar or ult_zeit > 0.0 or spezial_zeit > 0.0 or hieb_sturz > 0.0 or ult_ladung < ULT_KILLS:
+	if not lebt() or not steuerbar or ult_zeit > 0.0 or spezial_zeit > 0.0 or hieb_sturz > 0.0 or ult_ladung < ULT_ORBS:
 		return
 	for k in [1, 2, 3]:
 		baum.set("parameters/attack%d/request" % k, AnimationNodeOneShot.ONE_SHOT_REQUEST_FADE_OUT)
@@ -713,9 +1117,14 @@ func ulti() -> void:
 	faellt = false
 	stoss = Vector3.ZERO
 	ult_ladung = 0
+	_tarnung_ende()
+	if power_zeit > 0.0:
+		power_zeit = 0.0
+		power_effekt.sofort_aus()
 	ult_zeit = 0.0001
 	ult_effekt.start()
 	baum.set("parameters/ult/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
+	_melde("q")
 
 func _ult_takt(delta: float) -> void:
 	ult_zeit += delta
@@ -748,6 +1157,8 @@ func _ult_ende() -> void:
 func angreifen() -> void:
 	if not lebt() or spezial_zeit > 0.0 or ult_zeit > 0.0 or hieb_sturz > 0.0:
 		return
+	if unsichtbar_zeit > 0.0:
+		_tarnung_ende()
 	if _sturzhieb_start():
 		return
 	if angriff_zeit > 0.0:
@@ -766,6 +1177,7 @@ func angreifen() -> void:
 	vorgemerkt = false
 	ziel_gegner = _naechster_gegner()
 	_einmal("attack%d" % naechster_angriff)
+	_melde("hieb", [hieb_nr])
 	naechster_angriff = naechster_angriff % 3 + 1
 
 # ---------------------------------------------------------------- Sturzhieb: Linksklick in der Luft
@@ -793,7 +1205,8 @@ func _sturzhieb_start() -> bool:
 	hieb_ziel = _sturzhieb_ziel()
 	baum.set("parameters/hsturz_tempo/scale", 0.46 / HIEBSTURZ_AB)
 	baum.set("parameters/hsturz/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
-	TON.spiel("schwung_schwer", -7.0, 0.95, 0.04)
+	_ton("schwung_schwer", -7.0, 0.95, 0.04)
+	_melde("hsturz")
 	return true
 
 ## Kleine Zielhilfe: ein Gegner schraeg unter ihr, hoechstens 2,6 m daneben
@@ -801,10 +1214,10 @@ func _sturzhieb_ziel() -> Node3D:
 	var blick := Vector3(-sin(kamera_yaw), 0, -cos(kamera_yaw))
 	var bester: Node3D = null
 	var wert := 2.6
-	for g in get_tree().get_nodes_in_group("gegner"):
+	for g in gegner_liste():
 		var d: Vector3 = g.global_position - global_position
 		var f := Vector3(d.x, 0, d.z)
-		if not g.lebt() or d.y > 0.6 or f.length() > 2.6:
+		if g == self or not g.lebt() or not g.sichtbar() or d.y > 0.6 or f.length() > 2.6:
 			continue
 		var w := f.length() - 0.5 * blick.dot(f.normalized())
 		if w < wert and _sturzhieb_frei(f):
@@ -866,8 +1279,8 @@ func _sturzhieb_takt(delta: float) -> void:
 
 ## Nur wer wirklich in ihrer Bahn ist: Abstand zur Koerperachse unter 0,85 m
 func _sturzhieb_treffen(von: Vector3) -> void:
-	for g in get_tree().get_nodes_in_group("gegner"):
-		if not g.lebt() or g in getroffene:
+	for g in gegner_liste():
+		if g == self or not g.lebt() or g in getroffene:
 			continue
 		var u: Vector3 = g.global_position + Vector3.UP * 0.3
 		var n := Geometry3D.get_closest_points_between_segments(von + Vector3.UP * 1.3, global_position - Vector3.UP * 0.1, u, u + Vector3.UP * 1.3)
@@ -875,8 +1288,9 @@ func _sturzhieb_treffen(von: Vector3) -> void:
 			getroffene.append(g)
 			var r: Vector3 = g.global_position - global_position
 			r.y = 0.0
-			TON.spiel("treffer_schwer", -2.0, 1.0, 0.07)
-			g.toeten(r.normalized() if r.length() > 0.1 else modell.global_basis.z, 3.5)
+			_ton("treffer_schwer", -2.0, 1.0, 0.07)
+			if schlag(g, global_position, HIEB_SCHADEN, 0.35, true) == "getroffen":
+				_x_laden(HIEB_SCHADEN)
 			wucht = maxf(wucht, 1.8)
 
 func _sturzhieb_aufprall() -> void:
@@ -892,8 +1306,9 @@ func _sturzhieb_aufprall() -> void:
 	wucht = maxf(wucht, 2.0)
 	if not getroffene.is_empty():
 		halt(0.06)
-	TON.spiel("krach", -6.0)
+	_ton("krach", -6.0)
 	EFFEKTE.krater(get_parent(), global_position)
+	_melde("hsturz_auf", [global_position])
 
 func _sturzhieb_ende() -> void:
 	hieb_sturz = 0.0
@@ -901,6 +1316,11 @@ func _sturzhieb_ende() -> void:
 		baum.set("parameters/%s/request" % n, AnimationNodeOneShot.ONE_SHOT_REQUEST_ABORT)
 ## Kurzes Einfrieren im Moment des Treffers, das macht den Schlag schwer
 func halt(sekunden: float, tempo := 0.05) -> void:
+	# Online haelt die Welt nicht an (sonst stockt auch die Uebertragung): nur ein kurzes, leichtes Abbremsen
+	var n := get_node_or_null("/root/Netz")
+	if n and n.aktiv:
+		tempo = maxf(tempo, 0.45)
+		sekunden *= 0.5
 	Engine.time_scale = tempo
 	halt_bis = Time.get_ticks_msec() + int(sekunden * 1000.0)
 func _naechster_gegner() -> Node3D:
@@ -908,8 +1328,8 @@ func _naechster_gegner() -> Node3D:
 	var blick := Vector3(-sin(kamera_yaw), 0, -cos(kamera_yaw))
 	var bester: Node3D = null
 	var wert := 3.4 if fliegt else 2.9
-	for g in get_tree().get_nodes_in_group("gegner"):
-		if not g.lebt():
+	for g in gegner_liste():
+		if g == self or not g.lebt() or not g.sichtbar():
 			continue
 		var d: Vector3 = g.global_position - global_position
 		var w := d.length() - 0.7 * blick.dot(Vector3(d.x, 0, d.z).normalized())
@@ -925,28 +1345,32 @@ func _hieb_pruefen() -> void:
 	var b := g * klinge_b
 	var zug := (b - spitze_alt).normalized() if spitze_alt != Vector3.ZERO else modell.global_basis.z
 	spitze_alt = b
-	for f in get_tree().get_nodes_in_group("gegner"):
-		if f in getroffene or not f.lebt():
+	for f in gegner_liste():
+		if f == self or f in getroffene or not f.lebt():
 			continue
 		var u: Vector3 = f.global_position + Vector3.UP * 0.25
 		var o: Vector3 = f.global_position + Vector3.UP * 1.65
 		var n := Geometry3D.get_closest_points_between_segments(a, b, u, o)
 		if n[0].distance_to(n[1]) < (0.80 if hieb_nr == 3 else 0.70):
 			getroffene.append(f)
-			TON.spiel("treffer_schwer" if hieb_nr == 3 else "treffer", -2.0 if hieb_nr == 3 else -4.0, 1.0, 0.07)
-			f.getroffen(global_position, zug, n[1], hieb.schaden, hieb.kraft)
+			_ton("treffer_schwer" if hieb_nr == 3 else "treffer", -2.0 if hieb_nr == 3 else -4.0, 1.0, 0.07)
+			if f.getroffen(global_position, zug, n[1], hieb.schaden, hieb.kraft) == "getroffen":
+				_x_laden(HIEB_SCHADEN)
 			wucht = 3.0 if hieb_nr == 3 else 2.0
 			if getroffene.size() == 1:
 				halt(0.10 if hieb_nr == 3 else 0.06)
 	# Der dritte Hieb kracht auf den Boden
 	if hieb_nr == 3 and boden and not aufgeschlagen and angriff_zeit > 0.42:
-		aufgeschlagen = true
-		wucht = maxf(wucht, 2.2)
-		TON.spiel("krach", -10.0)
-		var p := global_position + modell.global_basis.z * 1.45
-		EFFEKTE.ring(get_parent(), p + Vector3.UP * 0.07, 2.4, Color(1.0, 0.86, 0.62), 0.38)
-		EFFEKTE.stoss(get_parent(), p + Vector3.UP * 0.1, Color(0.42, 0.40, 0.36), 26, 4.0, 0.09, false)
-		EFFEKTE.funken(get_parent(), p + Vector3.UP * 0.1, Vector3.UP, Color(1.0, 0.8, 0.45), 18, 6.0, 70.0)
+		_aufschlag()
+
+func _aufschlag() -> void:
+	aufgeschlagen = true
+	wucht = maxf(wucht, 2.2)
+	_ton("krach", -10.0)
+	var p := global_position + modell.global_basis.z * 1.45
+	EFFEKTE.ring(get_parent(), p + Vector3.UP * 0.07, 2.4, Color(1.0, 0.86, 0.62), 0.38)
+	EFFEKTE.stoss(get_parent(), p + Vector3.UP * 0.1, Color(0.42, 0.40, 0.36), 26, 4.0, 0.09, false)
+	EFFEKTE.funken(get_parent(), p + Vector3.UP * 0.1, Vector3.UP, Color(1.0, 0.8, 0.45), 18, 6.0, 70.0)
 # ---------------------------------------------------------------- Leben und Schild
 func lebt() -> bool:
 	return leben > 0
@@ -955,11 +1379,14 @@ func heilen() -> bool:
 	if not lebt() or leben >= MAX_LEBEN:
 		return false
 	leben += 1
-	TON.spiel("herz", -3.0, 1.0, 0.0)
+	_ton("herz", -3.0, 1.0, 0.0)
 	return true
 
-## Ein Gegner trifft. Antwort: "geblockt", "getroffen" oder "nichts"
-func treffer(aus: Vector3, schaden := 10) -> String:
+## Ein Gegner trifft. Antwort: "geblockt", "getroffen" oder "nichts".
+## hieb: Schwerthieb (laedt bei "getroffen" die X-Ladung der Angreiferin)
+func treffer(aus: Vector3, schaden := 10, schutzzeit := 1.0, hieb := false) -> String:
+	if netz:
+		return _netz_treffer(aus, schaden, schutzzeit, hieb)
 	if not lebt() or schutz > 0.0:
 		return "nichts"
 	var zu := aus - global_position
@@ -973,33 +1400,51 @@ func treffer(aus: Vector3, schaden := 10) -> String:
 		schutz = 0.35
 		stoss = -zu * 2.6
 		wucht = 1.3
-		_einmal("blockhit")
-		TON.spiel("block", -3.0)
-		EFFEKTE.stoss(get_parent(), global_position + Vector3.UP * 1.15 + zu * 0.55, Color(1.0, 0.82, 0.4), 26, 5.0, 0.035)
+		_block_effekt(zu)
+		_melde("getroffen", ["geblockt", aus, schutzzeit, true])
 		return "geblockt"
 	leben = maxi(0, leben - schaden)
-	schutz = 1.0
-	stoss = -zu * 3.4
+	_tarnung_ende()
+	if puppe:
+		puppe_rennt = 2.0
+		puppe_warte = 0.0
+	schutz = schutzzeit
+	# Pfeile (ohne Schutzzeit) stossen kaum zurueck
+	stoss = -zu * (3.4 if schutzzeit > 0.0 else 0.8)
 	wucht = 2.0
 	verletzt.emit()
+	_melde("getroffen", ["getroffen", aus, schutzzeit, leben > 0])
 	if leben <= 0:
 		_sterben()
 	else:
-		TON.spiel("treffer", -8.0, 0.85)
-		TON.spiel("frau_schmerz", -6.0, 1.0, 0.04)
-		if angriff_zeit <= 0.0:
-			_einmal("hit")
+		_treffer_effekt(schutzzeit)
 	return "getroffen"
 
+func _block_effekt(zu: Vector3) -> void:
+	_einmal("blockhit")
+	_ton("block", -3.0)
+	EFFEKTE.stoss(get_parent(), global_position + Vector3.UP * 1.15 + zu * 0.55, Color(1.0, 0.82, 0.4), 26, 5.0, 0.035)
+
+func _treffer_effekt(schutzzeit: float) -> void:
+	_ton("treffer", -8.0, 0.85)
+	if schutzzeit > 0.0 or randf() < 0.3:
+		_ton("frau_schmerz", -6.0, 1.0, 0.04)
+	if angriff_zeit <= 0.0 and schutzzeit > 0.0:
+		_einmal("hit")
+
 func _sterben() -> void:
+	_tod_effekt()
+	blockt = false
+	fliegt = false
+	_melde("tod", [abgestuerzt])
+	gestorben.emit()
+
+func _tod_effekt() -> void:
 	zeit_tot = 0.0
 	angriff_zeit = 0.0
 	if not abgestuerzt:
-		TON.spiel("treffer", -7.0, 0.85)
-	TON.spiel("frau_absturz" if abgestuerzt else "frau_tod", -5.0, 1.0, 0.0)
-	blockt = false
-	fliegt = false
-	gestorben.emit()
+		_ton("treffer", -7.0, 0.85)
+	_ton("frau_absturz" if abgestuerzt else "frau_tod", -5.0, 1.0, 0.0)
 
 func neu_anfangen() -> void:
 	wippe.zuruecksetzen()
@@ -1026,9 +1471,16 @@ func neu_anfangen() -> void:
 	ult_ladung = 0
 	ult_blitz = 0.0
 	spezial_pause = 0.0
+	x_ladung = 0
+	unsichtbar_zeit = 0.0
+	_power_ende()
+	for q in stacheln:
+		q.k.queue_free()
+	stacheln.clear()
 	faellt = false
 	modell.rotation = Vector3.ZERO
 	start(startpunkt)
+	_melde("neu", [startpunkt])
 
 ## Fluegelschlag hoeren: immer wenn die Fluegelspitze nach unten schwingt
 func _fluegel_ton(delta: float) -> void:
@@ -1042,22 +1494,24 @@ func _fluegel_ton(delta: float) -> void:
 	elif v < -1.2 and fluegel_oben:
 		fluegel_oben = false
 		if fliegt or ult_zeit > 0.0:
-			TON.spiel("fluegel", -9.0 if fliegt else -12.0, 1.0, 0.08)
+			_ton("fluegel", -9.0 if fliegt else -12.0, 1.0, 0.08)
 	if flug_ruhe > 0.0 and falt_alt <= 0.0:
-		TON.spiel("fluegel_falten", -12.0)
+		_ton("fluegel_falten", -12.0)
 	elif falt_alt >= AUSKLAPPEN and flug_ruhe < AUSKLAPPEN:
-		TON.spiel("fluegel", -12.0, 0.9)
+		_ton("fluegel", -12.0, 0.9)
 	falt_alt = flug_ruhe
 
 func _schritt_ton(weg: float, laenge: float, db: float) -> void:
 	schritt_weg += weg
 	if schritt_weg >= laenge:
 		schritt_weg = fmod(schritt_weg, laenge)
-		TON.spiel("schritt", db, 1.0, 0.08)
+		_ton("schritt", db, 1.0, 0.08)
 ## Die Flugzeit laeuft nur in der Luft ab und fuellt sich beim Landen nicht auf.
 ## Ist sie leer, klappen die Fluegel ein und nach der Ruhezeit wieder aus.
 func _fluegel(delta: float) -> void:
-	if fliegt:
+	if netz:
+		pass # Zeiten kommen aus dem Netz
+	elif fliegt:
 		flug_rest = maxf(0.0, flug_rest - delta)
 		if flug_rest <= 0.0:
 			fliegt = false
@@ -1074,22 +1528,56 @@ func _fluegel(delta: float) -> void:
 	klappe = move_toward(klappe, 1.0 if flug_ruhe > 0.0 and ult_zeit <= 0.0 else 0.0, delta * 6.0)
 	baum.set("parameters/fluegel/blend_amount", klappe)
 
+func _ton(n: String, db := 0.0, hoehe := 1.0, streu := 0.05, nr := 0) -> void:
+	if puppe or netz:
+		TON.ort(n, global_position + Vector3.UP, db, hoehe, streu, nr)
+	else:
+		TON.spiel(n, db, hoehe, streu, nr)
+
+# ---------------------------------------------------------------- Uebungspuppe: laeuft in der Naehe ihres Startpunkts herum
+var puppe_ziel := Vector3.ZERO
+var puppe_warte := 1.5
+var puppe_rennt := 0.0
+func _puppe_weg(delta: float) -> Vector3:
+	puppe_rennt = maxf(0.0, puppe_rennt - delta)
+	if puppe_warte > 0.0:
+		puppe_warte -= delta
+		return Vector3.ZERO
+	var d := puppe_ziel - global_position
+	d.y = 0.0
+	if puppe_ziel == Vector3.ZERO or d.length() < 0.6:
+		puppe_ziel = startpunkt + Vector3(randf_range(-7.0, 7.0), 0, randf_range(-7.0, 7.0))
+		puppe_warte = randf_range(0.4, 2.2)
+		if randf() < 0.3:
+			puppe_rennt = 2.5
+		return Vector3.ZERO
+	var r := d.normalized()
+	var o := global_position + r * 0.9 + Vector3.UP * 0.7
+	if strahl(o, o + Vector3.DOWN * 2.5).is_empty() or not strahl(global_position + Vector3.UP * 0.9, global_position + Vector3.UP * 0.9 + r * 0.8).is_empty():
+		puppe_ziel = Vector3.ZERO
+		return Vector3.ZERO
+	return r
+
 func _taste(k: Key) -> float:
 	return 1.0 if Input.is_physical_key_pressed(k) else 0.0
 
 # ---------------------------------------------------------------- Bewegung
 func _physics_process(delta: float) -> void:
+	FARBE.violett = violett
+	if netz:
+		_netz_takt(delta)
+		return
 	schutz = maxf(0.0, schutz - delta)
 	block_pause = maxf(0.0, block_pause - delta)
 	if angriff_zeit > 0.0:
 		angriff_zeit += delta
 		if not hieb_ton and angriff_zeit > hieb.von - 0.08:
 			hieb_ton = true
-			TON.spiel("schwung_schwer" if hieb_nr == 3 else "schwung", -8.0, 1.0, 0.04)
+			_ton("schwung_schwer" if hieb_nr == 3 else "schwung", -8.0, 1.0, 0.04)
 			# Sie ruft nur ab und zu, nie zweimal direkt hintereinander: sonst wird es eintoenig
 			if not gerufen and randf() < (0.75 if hieb_nr == 3 else 0.35):
 				gerufen = true
-				TON.spiel("frau_schwer" if hieb_nr == 3 else "frau_hieb", -9.0, 1.0, 0.03)
+				_ton("frau_schwer" if hieb_nr == 3 else "frau_hieb", -9.0, 1.0, 0.03)
 			else:
 				gerufen = false
 		if angriff_zeit > (hieb.weiter if vorgemerkt else hieb.dauer):
@@ -1100,6 +1588,21 @@ func _physics_process(delta: float) -> void:
 	var ein := Vector3(_taste(KEY_D) - _taste(KEY_A), 0, _taste(KEY_S) - _taste(KEY_W)).limit_length(1.0)
 	if not lebt() or not steuerbar:
 		ein = Vector3.ZERO
+	if puppe and lebt():
+		ein = _puppe_weg(delta)
+	if power_zeit > 0.0:
+		power_zeit -= delta
+		if power_zeit <= 0.0:
+			power_zeit = 0.0001
+			_power_ende()
+		elif lebt():
+			_stachel_schiessen(delta)
+	if not stacheln.is_empty():
+		_stacheln_fliegen(delta)
+	if unsichtbar_zeit > 0.0:
+		unsichtbar_zeit -= delta
+		if unsichtbar_zeit <= 0.0:
+			_tarnung_ende()
 	if not lebt():
 		zeit_tot += delta
 	_fluegel(delta)
@@ -1121,15 +1624,15 @@ func _physics_process(delta: float) -> void:
 		_spezial_takt(delta)
 		_grenzen()
 		return
-	var richtung := ein.rotated(Vector3.UP, kamera_yaw)
+	var richtung := ein if puppe else ein.rotated(Vector3.UP, kamera_yaw)
 	var hoch := lebt() and steuerbar and Input.is_physical_key_pressed(KEY_SPACE)
-	blockt = lebt() and steuerbar and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) and block_pause <= 0.0 and angriff_zeit <= 0.0 \
+	blockt = lebt() and steuerbar and power_zeit <= 0.0 and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) and block_pause <= 0.0 and angriff_zeit <= 0.0 \
 		and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
 	block_kraft = move_toward(block_kraft, 1.0 if blockt else 0.0, delta * (9.0 if blockt else 6.0))
 	baum.set("parameters/block/blend_amount", smoothstep(0.0, 1.0, block_kraft))
 
 	# --- Tempo
-	var rennt := Input.is_physical_key_pressed(KEY_SHIFT)
+	var rennt := puppe_rennt > 0.0 if puppe else Input.is_physical_key_pressed(KEY_SHIFT)
 	var tempo := RENNEN if rennt else GEHEN
 	if fliegt:
 		tempo = FLUG_SCHNELL if rennt else FLUG
@@ -1194,12 +1697,13 @@ func _physics_process(delta: float) -> void:
 
 	# --- Blickrichtung (das Modell schaut nach +Z)
 	var blick := richtung
+	var dreh_tempo := 16.0 if zum_gegner != Vector3.ZERO else 12.0
 	if zum_gegner != Vector3.ZERO:
 		blick = zum_gegner
 	elif blockt:
 		blick = Vector3(-sin(kamera_yaw), 0, -cos(kamera_yaw))
 	if Vector2(blick.x, blick.z).length() > 0.1 and lebt():
-		modell.rotation.y = lerp_angle(modell.rotation.y, atan2(blick.x, blick.z), 1.0 - exp(-(16.0 if zum_gegner != Vector3.ZERO else 12.0) * delta))
+		modell.rotation.y = lerp_angle(modell.rotation.y, atan2(blick.x, blick.z), 1.0 - exp(-dreh_tempo * delta))
 	var neig := clampf(flach.length() / FLUG_SCHNELL, 0.0, 1.0) * 0.38 if fliegt else 0.0
 	modell.rotation.x = lerpf(modell.rotation.x, neig, 1.0 - exp(-6.0 * delta))
 
@@ -1208,7 +1712,7 @@ func _physics_process(delta: float) -> void:
 	var fall := velocity.y
 	laufen(delta)
 	if in_luft and boden and fall < -2.5 and lebt():
-		TON.spiel("landung", clampf(-22.0 - fall, -17.0, -7.0))
+		_ton("landung", clampf(-22.0 - fall, -17.0, -7.0))
 	_traegheit_folgen(global_position - vorher, false)
 	if angriff_zeit > hieb.von and angriff_zeit < hieb.bis:
 		_hieb_pruefen()
@@ -1239,7 +1743,10 @@ func _physics_process(delta: float) -> void:
 		baum.set("parameters/tempo_run/scale", clampf(v / 3.61, 0.75, 1.4))
 	if boden or fliegt:
 		luft_zeit = 0.0
-	# --- Rock: fliegt bei Hieben und im Fall etwas hoch
+	_rock(delta)
+
+## Rock: fliegt bei Hieben und im Fall etwas hoch
+func _rock(delta: float) -> void:
 	var hoch_ziel := 0.0
 	if angriff_zeit > 0.0:
 		hoch_ziel = 1.0
@@ -1276,15 +1783,47 @@ func _traegheit_folgen(weg: Vector3, ganz: bool) -> void:
 	if traegheit:
 		traegheit.global_position += weg if ganz else weg * (Vector3(0.88, 0.95, 0.88) if spezial_zeit > 0.0 else Vector3(0.55, 0.86, 0.55))
 
+func _tarnung_zeichnen(delta: float) -> void:
+	var soll := 1.0 if unsichtbar_zeit > 0.0 else 0.0
+	if tarn == soll:
+		return
+	tarn = move_toward(tarn, soll, delta * (6.0 if soll > 0.0 else 4.0))
+	if _tarn_netze.is_empty():
+		for g in modell.find_children("*", "GeometryInstance3D", true, false):
+			_tarn_netze.append([g, g.cast_shadow])
+	# Fuer den Gegner ganz weg, die Spielerin sieht sich selbst noch schwach
+	var w := tarn * (1.0 if puppe or netz else 0.85)
+	for e in _tarn_netze:
+		var g: GeometryInstance3D = e[0]
+		g.transparency = w
+		g.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if tarn > 0.4 else e[1]
+	if spur:
+		spur.visible = tarn < 0.5
+
 func _process(delta: float) -> void:
+	FARBE.violett = violett
+	_tarnung_zeichnen(delta)
 	if halt_bis > 0 and Time.get_ticks_msec() >= halt_bis:
 		halt_bis = 0
 		Engine.time_scale = 1.0
+	if netz:
+		# Keine Kamera: die Figur ist immer zu sehen, ausser wenn sie unsichtbar ist (Taste X der Daemonin)
+		modell.visible = tarn < 0.99
+		_spur_zeichnen(delta)
+		return
 	var p := get_global_transform_interpolated().origin
 	kamera_y = lerpf(kamera_y, p.y, 1.0 - exp(-(16.0 if fliegt else 11.0) * delta))
 	# Beim Sturz in den Abgrund bleibt die Kamera oben und schaut hinterher
+	schulter = lerpf(schulter, 0.0, 1.0 - exp(-4.0 * delta))
+	var weit_weg: bool = ult_zeit > 0.25 and ult_zeit < 5.0 and ult_effekt.mitte.distance_to(ult_effekt.sie) > 3.0
+	ult_hub = lerpf(ult_hub, 1.3 if weit_weg else 0.0, 1.0 - exp(-2.5 * delta))
 	if not abgestuerzt:
-		arm.global_position = Vector3(p.x, kamera_y + 1.45 + modell.position.y * 0.7, p.z)
+		arm.global_position = Vector3(p.x, kamera_y + 1.45 + modell.position.y * 0.7 + ult_hub, p.z)
+		if schulter > 0.01:
+			# nie in eine Wand hinein verschieben
+			var rechts := Vector3(cos(kamera_yaw), 0.0, -sin(kamera_yaw)) * schulter + Vector3.UP * schulter * 0.2
+			var h := strahl(arm.global_position, arm.global_position + rechts * 1.4)
+			arm.global_position += rechts * (minf(1.0, (h.position.distance_to(arm.global_position) / (rechts.length() * 1.4))) if h else 1.0)
 	else:
 		kamera_pitch = lerpf(kamera_pitch, -1.1, 1.0 - exp(-2.5 * delta))
 	# Kurzer Kamerastoss im Moment des Treffers
@@ -1300,3 +1839,237 @@ func _process(delta: float) -> void:
 	# Steht die Kamera wegen einer Wand zu nah, wird die Figur kurz ausgeblendet
 	modell.visible = arm.get_hit_length() > 0.75
 	_spur_zeichnen(delta)
+
+# ---------------------------------------------------------------- Online-Duell
+## Wen diese Figur angreifen kann. Die Netz-Gegnerin zielt nur zum Ansehen auf die eigene Spielerin
+## (Pfeile der Ult, Lichtstaebe): Schaden teilt ihre echte Figur auf der anderen Seite aus.
+func gegner_liste() -> Array:
+	if netz:
+		var s := get_parent().get_node_or_null("Spielerin")
+		return [s] if s else []
+	return get_tree().get_nodes_in_group("gegner")
+
+## Schaden austeilen (alle Angriffe laufen hier durch). Die Netz-Gegnerin teilt nie selbst aus.
+func schlag(g: Node, aus: Vector3, schaden: int, schutzzeit: float, hieb := false) -> String:
+	if netz:
+		return "nichts"
+	return g.treffer(aus, schaden, schutzzeit, hieb)
+
+## Aktion der eigenen Figur an die andere Seite melden (nur im Online-Duell)
+func _melde(n: String, werte := []) -> void:
+	if sync and not netz:
+		sync.melden(n, werte)
+
+## Die Netz-Gegnerin wird getroffen: Treffer an die andere Seite schicken, dort entscheidet ihre echte Figur
+## (Block, Schutz) und zieht die Leben ab. Die Antwort hier ist nur geschaetzt; bei Schwerthieben kommt die
+## X-Ladung erst mit der echten Antwort (sync.gd), darum dort "gesendet".
+func _netz_treffer(aus: Vector3, schaden: int, schutzzeit: float, hieb: bool) -> String:
+	if not lebt() or sync == null:
+		return "nichts"
+	sync.treffer_senden(aus, schaden, schutzzeit, hieb)
+	if hieb:
+		return "gesendet"
+	var zu := aus - global_position
+	zu.y = 0.0
+	var vor := modell.global_basis.z
+	vor.y = 0.0
+	if blockt and block_kraft > 0.45 and vor.normalized().dot(zu.normalized()) > 0.2:
+		return "geblockt"
+	return "getroffen"
+
+## Netz-Gegnerin: Zustand weich aus sync.gd uebernehmen, Bewegungsart und Effekte daraus ableiten.
+## E, Q und X enden erst, wenn der Zustand sie schon laufen sah (das Start-Ereignis kann vor dem Zustand kommen).
+var _netz_fall := 0.0
+var _netz_an := {}
+func _netz_takt(delta: float) -> void:
+	schutz = maxf(0.0, schutz - delta)
+	var s: Dictionary = sync.abtasten() if sync else {}
+	if s.is_empty():
+		return
+	var von := global_position
+	var ziel: Vector3 = s.pos
+	global_position = ziel
+	if von.distance_to(ziel) > 2.5:
+		# Startpunkt der neuen Runde: springen statt gleiten
+		reset_physics_interpolation()
+		_traegheit_folgen(ziel - von, true)
+	else:
+		_traegheit_folgen(ziel - von, false)
+	velocity = s.v
+	modell.rotation.y = s.dreh
+	modell.rotation.x = s.neig
+	modell.position.y = s.hub
+	var war_boden := boden
+	boden = s.boden
+	fliegt = s.fliegt
+	blockt = s.blockt
+	sturz = s.sturz
+	abgestuerzt = s.ab
+	leben = s.leben
+	flug_ruhe = s.flug_ruhe
+	flug_rest = s.flug_rest
+	ult_ladung = s.ult_ladung
+	x_ladung = s.x_ladung
+	unsichtbar_zeit = s.tarn
+	if not lebt():
+		zeit_tot += delta
+	# --- E
+	var e: float = s.e
+	if e > 0.0:
+		if spezial_zeit < SPEZIAL.STOSS and e >= SPEZIAL.STOSS:
+			_ton("e_stoss", -1.0, 1.0, 0.03)
+			_ton("frau_e", -3.0, 1.0, 0.02)
+		if spezial_zeit < SPEZIAL.DREH and e >= SPEZIAL.DREH and not sturz:
+			_ton("e_dreh", -2.0, 1.0, 0.03)
+		spezial_zeit = e
+		_netz_an.e = true
+	elif _netz_an.get("e", false):
+		_netz_an.e = false
+		_spezial_ende()
+	hand_neu.visible = s.hand
+	hand_alt.visible = not hand_neu.visible
+	# --- Q
+	var q: float = s.q
+	if q > 0.0:
+		ult_zeit = q
+		_netz_an.q = true
+	elif _netz_an.get("q", false):
+		_netz_an.q = false
+		_ult_ende()
+	modell.position.y = s.hub
+	# --- X: Power-up der Ritterin (Lichtstaebe fliegen auch hier, nur zum Ansehen)
+	var pz: float = s.power
+	if pz > 0.0:
+		power_zeit = pz
+		_netz_an.x = true
+		if lebt():
+			_stachel_schiessen(delta)
+	elif _netz_an.get("x", false):
+		_netz_an.x = false
+		power_zeit = 0.0001
+		_power_ende()
+	if not stacheln.is_empty():
+		_stacheln_fliegen(delta)
+	# --- Hieb und Sturzhieb
+	hieb_nr = clampi(s.hieb_nr, 1, 3)
+	hieb = HIEBE[hieb_nr - 1]
+	angriff_zeit = s.hieb
+	if angriff_zeit > 0.0:
+		if not hieb_ton and angriff_zeit > hieb.von - 0.08:
+			hieb_ton = true
+			_ton("schwung_schwer" if hieb_nr == 3 else "schwung", -8.0, 1.0, 0.04)
+		if hieb_nr == 3 and boden and not aufgeschlagen and angriff_zeit > 0.42:
+			_aufschlag()
+	var hs: float = s.hsturz
+	if hs > 0.0:
+		if not hieb_unten and hs >= HIEBSTURZ_AB:
+			baum.set("parameters/hsturz_tempo/scale", 1.0)
+	elif hieb_sturz > 0.0:
+		baum.set("parameters/haufprall/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FADE_OUT)
+	hieb_sturz = hs
+	# --- Schild, Fuesse, Fluegel
+	block_kraft = s.block
+	baum.set("parameters/block/blend_amount", smoothstep(0.0, 1.0, block_kraft))
+	fuesse.soll = s.fuesse
+	_fluegel(delta)
+	_fluegel_ton(delta)
+	# --- Bewegungsart wie bei der echten Figur, Tempo aus der Geschwindigkeit
+	var lage: String = LAGEN[clampi(s.lage, 0, LAGEN.size() - 1)]
+	_setze(lage)
+	var v := Vector2(velocity.x, velocity.z).length()
+	match lage:
+		"fly":
+			baum.set("parameters/tempo_fly/scale", 1.25 if velocity.y > 1.0 else 1.0)
+		"walk":
+			_schritt_ton(v * delta, 0.57, -24.0)
+			var rueck := -1.0 if Vector3(velocity.x, 0, velocity.z).dot(modell.global_basis.z) < -0.2 * v else 1.0
+			baum.set("parameters/tempo_walk/scale", rueck * clampf(v / 1.133, 0.6, 1.7))
+		"run":
+			_schritt_ton(v * delta, 1.08, -20.0)
+			baum.set("parameters/tempo_run/scale", clampf(v / 3.61, 0.75, 1.4))
+	if not war_boden and boden and _netz_fall < -2.5 and lebt():
+		_ton("landung", clampf(-22.0 - _netz_fall, -17.0, -7.0))
+	_netz_fall = velocity.y if not boden else 0.0
+	if ult_zeit > 0.0:
+		rock_hoch = lerpf(rock_hoch, 0.0, 1.0 - exp(-20.0 * delta))
+		for i in rock_ketten:
+			rock_sim.set_gravity(i, 0.35)
+			rock_sim.set_gravity_direction(i, Vector3.DOWN)
+	else:
+		_rock(delta)
+
+## Netz-Gegnerin: Aktion der echten Figur nachspielen (sync.gd ruft das zum passenden Zeitpunkt auf)
+func netz_ereignis(n: String, werte: Array) -> void:
+	FARBE.violett = violett
+	match n:
+		"hieb":
+			hieb_nr = clampi(int(werte[0]), 1, 3)
+			hieb = HIEBE[hieb_nr - 1]
+			angriff_zeit = 0.0001
+			aufgeschlagen = false
+			hieb_ton = false
+			spur_punkte.clear()
+			_einmal("attack%d" % hieb_nr)
+		"e":
+			for k in [1, 2, 3]:
+				baum.set("parameters/attack%d/request" % k, AnimationNodeOneShot.ONE_SHOT_REQUEST_FADE_OUT)
+			angriff_zeit = 0.0
+			sturz = werte[0]
+			_ton("e_laden", -4.0, 1.0, 0.0)
+			baum.set("parameters/%s/request" % ("sturz" if sturz else "spezial"), AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
+		"e_aufprall":
+			baum.set("parameters/aufprall/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
+			baum.set("parameters/sturz/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FADE_OUT)
+			effekt.aufprall(werte[0])
+			_ton("e_aufprall", 0.0, 1.0, 0.03)
+		"hsturz":
+			for k in [1, 2, 3]:
+				baum.set("parameters/attack%d/request" % k, AnimationNodeOneShot.ONE_SHOT_REQUEST_FADE_OUT)
+			angriff_zeit = 0.0
+			hieb_unten = false
+			baum.set("parameters/hsturz_tempo/scale", 0.46 / HIEBSTURZ_AB)
+			baum.set("parameters/hsturz/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
+			_ton("schwung_schwer", -7.0, 0.95, 0.04)
+		"hsturz_auf":
+			hieb_unten = true
+			baum.set("parameters/haufprall_tempo/scale", 0.35)
+			baum.set("parameters/haufprall/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
+			baum.set("parameters/hsturz/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FADE_OUT)
+			_ton("krach", -6.0)
+			EFFEKTE.krater(get_parent(), werte[0])
+		"q":
+			for k in [1, 2, 3]:
+				baum.set("parameters/attack%d/request" % k, AnimationNodeOneShot.ONE_SHOT_REQUEST_FADE_OUT)
+			angriff_zeit = 0.0
+			if power_zeit > 0.0:
+				power_zeit = 0.0
+				_netz_an.x = false
+				power_effekt.sofort_aus()
+			ult_effekt.start()
+			baum.set("parameters/ult/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
+		"q_mitte":
+			ult_effekt.mitte_festlegen(werte[0])
+		"x":
+			if FIGUREN[art].get("x", "") == "power":
+				stachel_takt = 0.35
+				power_effekt.an()
+				_ton("e_laden", -4.0, 1.3, 0.0)
+			else:
+				_tarn_effekt()
+		"tarn_ende":
+			_tarn_ende_effekt()
+		"getroffen":
+			var aus: Vector3 = werte[1]
+			var zu := aus - global_position
+			zu.y = 0.0
+			if werte[0] == "geblockt":
+				_block_effekt(zu.normalized())
+			elif werte[3]:
+				_treffer_effekt(werte[2])
+		"tod":
+			abgestuerzt = werte[0]
+			_tod_effekt()
+		"neu":
+			startpunkt = werte[0]
+			_netz_an.clear()
+			neu_anfangen()

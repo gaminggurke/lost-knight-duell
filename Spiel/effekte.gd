@@ -43,9 +43,12 @@ static var _lager := {}
 const _KOPF := "shader_type spatial;\nrender_mode unshaded, blend_mix, cull_disabled, depth_draw_never, shadows_disabled, fog_disabled;\n"
 
 static func _shader(name: String, code: String) -> ShaderMaterial:
+	var FARBE = load("res://farbe.gd")
+	if FARBE.violett:
+		name += "_violett"
 	if not _lager.has(name):
 		var s := Shader.new()
-		s.code = _KOPF + code
+		s.code = _KOPF + FARBE.code(code)
 		_lager[name] = s
 	var m := ShaderMaterial.new()
 	m.shader = _lager[name]

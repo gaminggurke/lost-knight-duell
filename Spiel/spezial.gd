@@ -2,6 +2,7 @@ extends Node3D
 ## Alle Leuchteffekte der besonderen Attacke: Spirale um die Klinge, Bannkreis,
 ## Lichtlanze und Spur beim Vorstoss, Flammenring bei der Drehung.
 
+const FARBE := preload("res://farbe.gd")
 const EFFEKTE := preload("res://effekte.gd")
 const LADEN := 0.20
 const STOSS := 0.72
@@ -9,7 +10,7 @@ const STOSS_ENDE := 1.06
 const DREH := 1.17
 const DREH_ENDE := 1.54
 const AUS := 1.95
-const RADIUS := 3.6
+const RADIUS := 2.2 # Drehung nach dem Stoss (Duell: nur ganz nah)
 
 const RAUSCH := """
 float h(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5); }
@@ -41,7 +42,7 @@ var staub: CPUParticles3D
 
 func _mat(code: String, deckend := false) -> ShaderMaterial:
 	var s := Shader.new()
-	s.code = (KOPF.replace("blend_add", "blend_mix") if deckend else KOPF) + RAUSCH + code
+	s.code = (KOPF.replace("blend_add", "blend_mix") if deckend else KOPF) + RAUSCH + FARBE.code(code)
 	var m := ShaderMaterial.new()
 	m.shader = s
 	return m
@@ -178,12 +179,12 @@ void fragment() {
 	km.radius = 0.016; km.height = 0.032; km.radial_segments = 6; km.rings = 3
 	var fm := StandardMaterial3D.new()
 	fm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	fm.albedo_color = Color(2.4, 1.5, 0.5)
+	fm.albedo_color = FARBE.c(Color(2.4, 1.5, 0.5))
 	km.material = fm
 	funken.mesh = km
 	klinge.add_child(funken)
 	licht = OmniLight3D.new()
-	licht.light_color = Color(1.0, 0.74, 0.38)
+	licht.light_color = FARBE.c(Color(1.0, 0.74, 0.38))
 	licht.light_energy = 0.0
 	licht.omni_range = 7.0
 	licht.position.y = 0.5
@@ -224,7 +225,7 @@ void fragment() {
 	ALBEDO = (mix(gold, blau, step(0.5, COLOR.r)) * 1.8 + vec3(0.8, 0.7, 0.5) * pow(quer, 6.0)) * (0.7 + r);
 	ALPHA = pow(quer, 1.5) * vorn * clamp(kraft, 0.0, 1.0) * smoothstep(1.0 - kraft, 1.35 - kraft, r + 0.35);
 }""", true)
-	bahn_teile.append(_netz(wendel(2, 5.0, 1.0, 0.62, 0.42, 0.035), bm, bahn))
+	bahn_teile.append(_netz(wendel(2, 5.0, 1.0, 0.30, 0.20, 0.03), bm, bahn))
 	var strm := _mat("""uniform float kraft = 0.0;
 void fragment() {
 	float x = clamp(abs(UV.x - 0.5) * 2.0, 0.0, 1.0); float y = 1.0 - UV.y;
@@ -235,7 +236,7 @@ void fragment() {
 }""")
 	for k in 3:
 		var q := QuadMesh.new()
-		q.size = Vector2(1.5, 1.0)
+		q.size = Vector2(0.7, 1.0)
 		var b := _netz(q, strm, bahn)
 		b.position.y = 0.5
 		b.rotation.y = PI * k / 3.0
@@ -291,14 +292,15 @@ void fragment() {
 ## Einschlag nach dem Sturz aus der Luft
 func aufprall(p: Vector3) -> void:
 	var w := spielerin.get_parent()
-	EFFEKTE.ring(w, p + Vector3.UP * 0.08, 6.0, Color(1.0, 0.55, 0.16), 0.55)
-	EFFEKTE.ring(w, p + Vector3.UP * 0.10, 3.2, Color(0.45, 0.68, 1.0), 0.38)
+	EFFEKTE.ring(w, p + Vector3.UP * 0.08, 6.0, FARBE.c(Color(1.0, 0.55, 0.16)), 0.55)
+	EFFEKTE.ring(w, p + Vector3.UP * 0.10, 3.2, FARBE.c(Color(0.45, 0.68, 1.0)), 0.38)
 	EFFEKTE.risse(w, p + Vector3.UP * 0.05, 3.4)
-	EFFEKTE.funken(w, p + Vector3.UP * 0.2, Vector3.UP, Color(1.0, 0.65, 0.22), 60, 13.0, 75.0)
+	EFFEKTE.funken(w, p + Vector3.UP * 0.2, Vector3.UP, FARBE.c(Color(1.0, 0.65, 0.22)), 60, 13.0, 75.0)
 	EFFEKTE.stoss(w, p + Vector3.UP * 0.2, Color(0.40, 0.38, 0.34), 50, 7.0, 0.13, false)
 func _process(delta: float) -> void:
 	if spielerin == null:
 		return
+	FARBE.violett = spielerin.violett
 	var t: float = spielerin.spezial_zeit
 	var p: Vector3 = spielerin.get_global_transform_interpolated().origin
 	# --- Klinge
@@ -332,7 +334,7 @@ func _process(delta: float) -> void:
 	if alt < STOSS and t >= STOSS:
 		bahn_start = p
 		bahn_kraft = 1.0
-		EFFEKTE.stoss(spielerin.get_parent(), p + Vector3.UP * 0.3, Color(1.0, 0.75, 0.35), 34, 6.0, 0.05)
+		EFFEKTE.stoss(spielerin.get_parent(), p + Vector3.UP * 0.3, FARBE.c(Color(1.0, 0.75, 0.35)), 34, 6.0, 0.05)
 	var im_stoss := t >= STOSS and t < STOSS_ENDE + 0.05
 	lanze.visible = im_stoss
 	if im_stoss:

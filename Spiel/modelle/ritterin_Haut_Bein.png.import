@@ -3,9 +3,10 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://c1sid8t36bat6"
-path="res://.godot/imported/ritterin_Haut_Bein.png-77af3673736031cf556ca1996a6b5965.ctex"
+path.bptc="res://.godot/imported/ritterin_Haut_Bein.png-77af3673736031cf556ca1996a6b5965.bptc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
 }
 generator_parameters={
 "md5": "c789e231b065b75795f51473bfe25744"
@@ -14,12 +15,12 @@ generator_parameters={
 [deps]
 
 source_file="res://modelle/ritterin_Haut_Bein.png"
-dest_files=["res://.godot/imported/ritterin_Haut_Bein.png-77af3673736031cf556ca1996a6b5965.ctex"]
+dest_files=["res://.godot/imported/ritterin_Haut_Bein.png-77af3673736031cf556ca1996a6b5965.bptc.ctex"]
 
 [params]
 
-compress/mode=0
-compress/high_quality=false
+compress/mode=2
+compress/high_quality=true
 compress/high_quality_mode=0
 compress/lossy_quality=0.7
 compress/uastc_level=0
