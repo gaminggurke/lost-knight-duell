@@ -8,9 +8,12 @@ extends Node
 ## Treffer: Die Angreiferin prueft gegen die Gegnerkopie und schickt den Treffer an das Opfer. Dessen echte Figur
 ## entscheidet (Block, Schutz) und antwortet, damit die X-Ladung stimmt.
 ## Der Host (Peer 1) entscheidet Gemeinsames: Orbs, Adler, Runden (Best of 5: wer zuerst 3 gewinnt).
+## Finisher (finisher.gd): Das Opfer meldet "tod" mit finisher = true, beide Seiten spielen die Szene; der Host
+## zeigt Rundenmeldung und naechste Runde erst FINISHER_DAUER spaeter.
 
 const SIEGE := 3 # so viele Runden muss man gewinnen
 const PAUSE := 3.5 # Sekunden zwischen Rundenende und naechster Runde
+const FINISHER_DAUER: float = preload("res://finisher.gd").DAUER # so viel spaeter nach einem Finisher
 const SENDE_TAKT := 2 # bei 120 Physik-Takten pro Sekunde: jeder zweite = 60 Pakete pro Sekunde
 # Zwei feste Startpunkte, weit auseinander in der langen Gasse, sie schauen sich an (Hoehe per Strahl)
 const STARTPUNKTE := [Vector3(0.6, 0.0, 1.5), Vector3(0.6, 0.0, -25.5)]
@@ -29,6 +32,7 @@ var punkte := [0, 0] # [Host, Gast]
 var runde_laeuft := false
 var gast_bereit := false
 var vorbei := false # Duell entschieden
+var _lauf := 0 # zaehlt die Duelle: alte Wartezeiten (Rundenpause) gelten nach einem neuen Start nicht mehr
 
 var _start_us := 0
 var _takt := 0
@@ -65,6 +69,7 @@ func beginnen(g: CharacterBody3D) -> void:
 	gegnerin = g
 	aktiv = true
 	vorbei = false
+	_lauf += 1
 	_start_us = Time.get_ticks_usec()
 	_puffer.clear()
 	_ereignisse.clear()
@@ -467,25 +472,33 @@ func _runde_neu(nr: int, ph: int, pg: int) -> void:
 func ich_tot() -> void:
 	if not aktiv:
 		return
+	var s := _spielerin()
+	var fin: bool = s != null and s.finisher_tod # Finisher laeuft: der Host wartet laenger
 	if host:
-		_runde_ende(false)
+		_runde_ende(false, fin)
 	elif _verbunden():
-		_tot.rpc_id(1)
+		_tot.rpc_id(1, fin)
 
 @rpc("any_peer", "call_remote", "reliable")
-func _tot() -> void:
+func _tot(fin: bool) -> void:
 	if aktiv and host:
-		_runde_ende(true)
+		_runde_ende(true, fin)
 
-func _runde_ende(host_siegt: bool) -> void:
+func _runde_ende(host_siegt: bool, fin := false) -> void:
 	if not runde_laeuft or vorbei:
 		return
 	runde_laeuft = false
+	var lauf := _lauf
+	if fin:
+		# Erst den Finisher zu Ende spielen lassen (finisher.gd), dann Rundenmeldung und Pause
+		await get_tree().create_timer(FINISHER_DAUER, true).timeout
+		if not aktiv or lauf != _lauf:
+			return
 	punkte[0 if host_siegt else 1] += 1
 	var schluss: bool = punkte[0] >= SIEGE or punkte[1] >= SIEGE
 	_runde_vorbei.rpc(host_siegt, punkte[0], punkte[1], schluss)
 	await get_tree().create_timer(PAUSE + (0.8 if schluss else 0.0), true).timeout
-	if not aktiv:
+	if not aktiv or lauf != _lauf:
 		return
 	if schluss:
 		_duell_vorbei.rpc(host_siegt, punkte[0], punkte[1])

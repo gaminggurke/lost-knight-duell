@@ -69,7 +69,7 @@ const FIGUREN := {
 	"daemon": {"name": "Dämonenkönigin", "modell": "res://modelle/daemon.glb",
 		"klinge_a": Vector3(-0.511, 0.101, 0.414), "klinge_0": Vector3(-0.438, 0.846, 0.331), "klinge_b": Vector3(-0.520, 0.002, 0.425),
 		# Ult: zerspringt mit dem Koerper; ult_aus = Materialien im Ult-Koerper, die waehrend der Ult unsichtbar sind
-		"koerper": "Daemonin", "huelle": ["Innenhaut", "Hueftstoff"], "ult_aus": ["Stoff_Top", "Stoff_Hose", "Knopf"], "violett": true, "haut_schatten": true, "x": "unsichtbar"},
+		"koerper": "Daemonin", "huelle": ["Innenhaut", "Rock"], "ult_aus": ["Stoff_Top", "Stoff_Hose", "Knopf"], "violett": true, "haut_schatten": true, "x": "unsichtbar"},
 }
 static var figur := "ritterin" # Auswahl im Hauptmenue (die gespielte Figur)
 var art := "" # Figur dieser Instanz (leer = figur). Die Uebungspuppe ist die jeweils andere.
@@ -178,6 +178,8 @@ static var _stachel_teile := {} # Netze und Materialien der Lichtstaebe, einmal 
 var ult_blitz := 0.0
 var ult_effekt: Node3D
 var power_effekt: Node3D # power.gd: Aufreiss-Effekt des Power-ups (Taste X der Ritterin)
+var im_finisher := false # finisher.gd steuert die Figur (keine Steuerung, kein Netz-Zustand, keine Treffer)
+var finisher_tod := false # durch Schwerthieb besiegt: Finisher statt Umfallen, sie bleibt bis zur naechsten Runde stehen
 
 func start(p: Vector3) -> void:
 	startpunkt = p
@@ -387,7 +389,7 @@ func _physik_knochen() -> void:
 	var ketten: Array = []
 	for b in skelett.get_bone_count():
 		var n := skelett.get_bone_name(b)
-		if (n.begins_with("haar") or n.begins_with("rock")) and n.ends_with("_0") and not (art == "daemon" and UMHANG.eigene(n.trim_suffix("_0"))):
+		if (n.begins_with("haar") or n.begins_with("rock")) and n.ends_with("_0"):
 			ketten.append(n.trim_suffix("_0"))
 	sim.setting_count = ketten.size()
 	for i in ketten.size():
@@ -507,7 +509,7 @@ func _spur_zeichnen(delta: float) -> void:
 
 # ---------------------------------------------------------------- Eingabe
 func _unhandled_input(ev: InputEvent) -> void:
-	if not steuerbar:
+	if not steuerbar or im_finisher:
 		return
 	if ev is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		kamera_yaw -= ev.relative.x * MAUS
@@ -1392,6 +1394,8 @@ func heilen() -> bool:
 ## Ein Gegner trifft. Antwort: "geblockt", "getroffen" oder "nichts".
 ## hieb: Schwerthieb (laedt bei "getroffen" die X-Ladung der Angreiferin)
 func treffer(aus: Vector3, schaden := 10, schutzzeit := 1.0, hieb := false) -> String:
+	if im_finisher:
+		return "nichts" # waehrend des Finishers trifft nichts mehr
 	if netz:
 		return _netz_treffer(aus, schaden, schutzzeit, hieb)
 	if not lebt() or schutz > 0.0:
@@ -1427,7 +1431,7 @@ func treffer(aus: Vector3, schaden := 10, schutzzeit := 1.0, hieb := false) -> S
 	verletzt.emit()
 	_melde("getroffen", ["getroffen", aus, schutzzeit, leben > 0])
 	if leben <= 0:
-		_sterben()
+		_sterben(hieb) # Schwerthieb: Finisher (finisher.gd)
 	else:
 		_treffer_effekt(schutzzeit)
 	return "getroffen"
@@ -1445,12 +1449,44 @@ func _treffer_effekt(schutzzeit: float) -> void:
 	if angriff_zeit <= 0.0 and schutzzeit > 0.0:
 		_einmal("hit")
 
-func _sterben() -> void:
+func _sterben(finisher := false) -> void:
+	# Finisher nur, wenn finisher.gd ihn starten kann (Siegerin da, Boden unter ihr)
+	var f := get_parent().get_node_or_null("Finisher") if finisher else null
+	finisher_tod = f != null and f.starten(self)
 	_tod_effekt()
 	blockt = false
 	fliegt = false
-	_melde("tod", [abgestuerzt])
+	_melde("tod", [abgestuerzt, finisher_tod])
 	gestorben.emit()
+
+## Finisher (finisher.gd): laufende Bewegungen und Faehigkeiten sofort beenden, ab jetzt fuehrt die Regie
+func finisher_bereit() -> void:
+	im_finisher = true
+	angriff_zeit = 0.0
+	vorgemerkt = false
+	blockt = false
+	block_kraft = 0.0
+	baum.set("parameters/block/blend_amount", 0.0)
+	fliegt = false
+	faellt = false
+	stoss = Vector3.ZERO
+	velocity = Vector3.ZERO
+	for n in ["attack1", "attack2", "attack3", "blockhit", "hit", "spezial", "sturz", "aufprall", "ult", "hsturz", "haufprall"]:
+		baum.set("parameters/%s/request" % n, AnimationNodeOneShot.ONE_SHOT_REQUEST_ABORT)
+	if spezial_zeit > 0.0:
+		_spezial_ende()
+	hieb_sturz = 0.0
+	if ult_zeit > 0.0 or ult_effekt.laeuft:
+		_ult_ende()
+	if power_zeit > 0.0 or power_effekt.zustand != "":
+		power_zeit = 0.0
+		power_effekt.sofort_aus()
+	for q in stacheln:
+		q.k.queue_free()
+	stacheln.clear()
+	unsichtbar_zeit = 0.0
+	_netz_an.clear()
+	Engine.time_scale = 1.0
 
 func _tod_effekt() -> void:
 	if not abgestuerzt:
@@ -1459,9 +1495,15 @@ func _tod_effekt() -> void:
 	angriff_zeit = 0.0
 	if not abgestuerzt:
 		_ton("treffer", -7.0, 0.85)
-	_ton("frau_absturz" if abgestuerzt else "frau_tod", -5.0, 1.0, 0.0)
+	_ton("frau_absturz" if abgestuerzt else ("frau_schmerz" if finisher_tod else "frau_tod"), -5.0, 1.0, 0.0)
 
 func neu_anfangen() -> void:
+	# Finisher: Szene beenden, Kleidung wieder an, liegende Stoffteile weg
+	var f := get_parent().get_node_or_null("Finisher") if is_inside_tree() else null
+	if f:
+		f.aufraeumen(self)
+	im_finisher = false
+	finisher_tod = false
 	wippe.zuruecksetzen()
 	leben = MAX_LEBEN
 	schutz = 2.0
@@ -1580,9 +1622,13 @@ func _taste(k: Key) -> float:
 # ---------------------------------------------------------------- Bewegung
 func _physics_process(delta: float) -> void:
 	FARBE.violett = violett
+	if im_finisher:
+		_blitz_takt(delta) # Bewegung und Animation macht finisher.gd
+		return
 	if netz:
 		_netz_takt(delta)
 		return
+	_wand_abstand(delta)
 	schutz = maxf(0.0, schutz - delta)
 	treffer_schutz = maxf(0.0, treffer_schutz - delta)
 	_blitz_takt(delta)
@@ -1738,9 +1784,9 @@ func _physics_process(delta: float) -> void:
 
 	# --- Passende Bewegung waehlen
 	var v := Vector2(velocity.x, velocity.z).length()
-	fuesse.soll = 1.0 if boden and lebt() else 0.0
+	fuesse.soll = 1.0 if boden and (lebt() or finisher_tod) else 0.0
 	if not lebt():
-		_setze("death" if boden else "air")
+		_setze("idle" if finisher_tod else ("death" if boden else "air")) # nach dem Finisher bleibt sie stehen
 	elif fliegt:
 		_setze("fly")
 		baum.set("parameters/tempo_fly/scale", 1.25 if velocity.y > 1.0 else 1.0)
@@ -1766,10 +1812,19 @@ func _physics_process(delta: float) -> void:
 ## Rock: fliegt bei Hieben und im Fall etwas hoch
 func _rock(delta: float) -> void:
 	var hoch_ziel := 0.0
+	var fart := Vector2(velocity.x, velocity.z).length()
 	if angriff_zeit > 0.0:
 		hoch_ziel = 1.0
 	elif not boden and not fliegt and velocity.y < -1.0 and lebt():
 		hoch_ziel = 1.0
+	elif netz:
+		# Netz-Gegnerin: laeuft schnell (Sprint) oder faellt
+		if (boden and fart > 3.0) or (not boden and velocity.y < -1.0):
+			hoch_ziel = 1.0
+	elif boden and lebt():
+		# Sprinten (Shift bzw. bei der Puppe ihr Rennen): der Rock weht nach hinten hoch
+		if (puppe_rennt > 0.0 if puppe else Input.is_physical_key_pressed(KEY_SHIFT)) and fart > 2.4:
+			hoch_ziel = 1.0
 	rock_hoch = lerpf(rock_hoch, hoch_ziel, 1.0 - exp(-(12.0 if hoch_ziel > rock_hoch else 26.0) * delta))
 	if rock_sim:
 		for j in rock_ketten.size():
@@ -1855,7 +1910,7 @@ func _process(delta: float) -> void:
 	var im_stoss := spezial_zeit > SPEZIAL.STOSS and spezial_zeit < SPEZIAL.STOSS_ENDE
 	kamera.fov = lerpf(kamera.fov, 84.0 if im_stoss else (56.0 if nah else 76.0) if in_ult else (58.0 if spezial_zeit > 0.25 and spezial_zeit < SPEZIAL.STOSS else 65.0), 1.0 - exp(-(16.0 if im_stoss else 7.0) * delta))
 	# Steht die Kamera wegen einer Wand zu nah, wird die Figur kurz ausgeblendet
-	modell.visible = arm.get_hit_length() > 0.75
+	modell.visible = arm.get_hit_length() > 0.75 or im_finisher
 	_spur_zeichnen(delta)
 
 # ---------------------------------------------------------------- Online-Duell
@@ -2087,6 +2142,9 @@ func netz_ereignis(n: String, werte: Array) -> void:
 				_treffer_effekt(werte[2])
 		"tod":
 			abgestuerzt = werte[0]
+			# Finisher (finisher.gd): auch hier abspielen, mit der eigenen Spielerin als Siegerin
+			var f := get_parent().get_node_or_null("Finisher") if werte.size() > 1 and werte[1] else null
+			finisher_tod = f != null and f.starten(self)
 			_tod_effekt()
 		"neu":
 			startpunkt = werte[0]
@@ -2144,3 +2202,73 @@ func _blitz_aus() -> void:
 ## Treffer wurde von der anderen Seite bestaetigt (sync.gd): Netz-Gegnerin sofort aufleuchten lassen
 func treffer_bestaetigt() -> void:
 	_blitzen(true)
+
+# ---------------------------------------------------------------- Abstand zur Wand
+## Die Kapsel ist schmal (0,27 m), Fluegel, Schild, Schultern und das Schwert ragen weiter hinaus. Damit nichts
+## davon in einer Wand steckt, wird jeden Takt von der Koerperachse zu diesen Punkten getastet. Steckt ein Punkt
+## in der Wand, schiebt sie sich sanft davon weg (mit der Kapsel, also nie in eine andere Wand hinein), und der
+## Teil der Geschwindigkeit, der in die Wand zeigt, entfaellt (sonst zittert sie zwischen Laufen und Schieben).
+const WAND_LUFT := 0.05
+var _wand_knochen: PackedInt32Array = []
+var _wand_hand := -1
+
+func _wand_punkte_suchen() -> void:
+	_wand_knochen.clear()
+	var fluegel := 0
+	for i in skelett.get_bone_count():
+		var n := skelett.get_bone_name(i)
+		if n in ["chest", "head", "neck", "hips", "schild", "faust"] or n.begins_with("clav") or n.begins_with("forearm") or n.begins_with("hand"):
+			_wand_knochen.append(i)
+		elif n.begins_with("wing"):
+			# Die Daemonin hat ueber 160 Fluegelknochen: jeder sechste reicht
+			if fluegel % 6 == 0 or skelett.get_bone_children(i).is_empty():
+				_wand_knochen.append(i)
+			fluegel += 1
+	_wand_hand = hand
+
+var wand_abstand_an := true
+func _wand_abstand(delta: float) -> void:
+	if not wand_abstand_an or not is_instance_valid(skelett) or not lebt():
+		return
+	if _wand_knochen.is_empty():
+		_wand_punkte_suchen()
+	var raum := get_world_3d().direct_space_state
+	var mitte := global_position
+	var welt := skelett.global_transform
+	var punkte: Array[Vector3] = []
+	for k in _wand_knochen:
+		punkte.append((welt * skelett.get_bone_global_pose(k)).origin)
+	# Schwert nur in Ruhe und beim Laufen: beim Zuschlagen darf es die Wand streifen, sonst ruckt sie zurueck
+	if _wand_hand >= 0 and angriff_zeit <= 0.0 and spezial_zeit <= 0.0 and ult_zeit <= 0.0 and hieb_sturz <= 0.0:
+		var g := welt * skelett.get_bone_global_pose(_wand_hand)
+		punkte.append(g * klinge_b)
+		punkte.append(g * klinge_b.lerp(klinge_0, 0.5))
+	var schub := Vector3.ZERO
+	for p in punkte:
+		var o := Vector3(p.x - mitte.x, 0.0, p.z - mitte.z)
+		var weit := o.length()
+		if weit < 0.24 or p.y < mitte.y + 0.15:
+			continue
+		var r := o / weit
+		var von := Vector3(mitte.x, p.y, mitte.z)
+		var h := raum.intersect_ray(PhysicsRayQueryParameters3D.create(von, p + r * WAND_LUFT, 1, [get_rid()]))
+		if h.is_empty():
+			continue
+		var tief: float = weit + WAND_LUFT - von.distance_to(h.position)
+		var n: Vector3 = h.normal
+		n.y = 0.0
+		if tief <= 0.0 or n.length() < 0.3:
+			continue # Boden oder Decke: darum kuemmert sich die Kapsel
+		n = n.normalized()
+		# je Richtung nur das tiefste Stueck (mehrere Punkte an derselben Wand addieren sich nicht)
+		var schon := schub.dot(n)
+		if tief > schon:
+			schub += n * (tief - schon)
+	if schub.length() < 0.002:
+		return
+	var weg := schub.limit_length(0.25) * minf(1.0, 30.0 * delta)
+	move_and_collide(weg)
+	var richtung := schub.normalized()
+	var hinein := velocity.dot(-richtung)
+	if hinein > 0.0:
+		velocity += richtung * hinein

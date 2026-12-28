@@ -37,6 +37,9 @@ func _ready() -> void:
 	sync.name = "Sync"
 	sync.main = self
 	add_child(sync)
+	var fin := preload("res://finisher.gd").new() # Finisher nach einem toedlichen Schwerthieb
+	fin.name = "Finisher"
+	add_child(fin)
 	_licht()
 	$Spielerin.start(START)
 	_spiel()
@@ -250,6 +253,11 @@ func _puppe_platz() -> Vector3:
 
 func _puppe_besiegt() -> void:
 	var p := puppe
+	if p.finisher_tod:
+		# erst den Finisher ansehen lassen
+		await get_tree().create_timer(preload("res://finisher.gd").DAUER, false).timeout
+		if not is_instance_valid(p) or p != puppe or p.lebt():
+			return
 	hud.melden("Besiegt!", "Der Übungsgegner kommt gleich zurück")
 	await get_tree().create_timer(3.0, false).timeout
 	if is_instance_valid(p) and p == puppe and not p.lebt():
@@ -260,7 +268,7 @@ func _verloren() -> void:
 		sync.ich_tot() # Runde vorbei, der Host entscheidet ueber den Rundenstand
 		return
 	var sturz: bool = $Spielerin.abgestuerzt
-	await get_tree().create_timer(1.8 if sturz else 2.4, false).timeout
+	await get_tree().create_timer((1.8 if sturz else 2.4) + (preload("res://finisher.gd").DAUER if $Spielerin.finisher_tod else 0.0), false).timeout
 	if not $Spielerin.lebt() and menue.zustand == menue.SPIEL:
 		TON.musik("musik_menue")
 		menue.ende_zeigen("Besiegt", "Du bist in den Abgrund gestürzt." if sturz else "Du hast keine Lebenskraft mehr.")

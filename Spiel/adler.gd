@@ -234,7 +234,7 @@ func _platz():
 		var p: Vector3 = boeden.pick_random()
 		if s and (s.global_position.distance_to(p) < ABSTAND):
 			continue
-		if _frei(raum, p):
+		if _frei(raum, p) and not _innen(raum, p + Vector3.UP * SCHWEBEN) and not _innen(raum, p + Vector3.UP * 0.4):
 			# Versteckt: moeglichst viele Mauern in der Naehe (Strahlen in 8 Richtungen bis 6 m)
 			var deckung := 0
 			var m := p + Vector3.UP * (SCHWEBEN + 0.3)
@@ -262,6 +262,33 @@ func _frei(raum: PhysicsDirectSpaceState3D, p: Vector3) -> bool:
 			if h.is_empty() or h.normal.y < 0.8:
 				return false
 	return true
+
+## Steckt der Punkt in einem geschlossenen Block der Karte (dicke Mauer, Decke, Felsen)? Die Kartenteile sind
+## hohle Huellen mit Kollision auf beiden Seiten. Von innen trifft jeder Strahl zuerst eine Rueckseite: dann
+## liegt der erste Treffer naeher als der erste Treffer, der nur Vorderseiten zaehlt (oder der fehlt ganz).
+## Draussen und in Hallen gibt es solche Rueckseiten-Treffer so gut wie nie (gemessen: 0), innen 9 bis 26 von 26.
+func _innen(raum: PhysicsDirectSpaceState3D, m: Vector3) -> bool:
+	var rueck := 0
+	for el in [-0.6, 0.0, 0.6]:
+		for i in 8:
+			var w := TAU * (i + (0.5 if el != 0.0 else 0.0)) / 8.0
+			if _rueckseite(raum, m, Vector3(cos(w) * cos(el), sin(el), sin(w) * cos(el))):
+				rueck += 1
+				if rueck >= 3:
+					return true
+	for d in [Vector3.UP, Vector3.DOWN]:
+		if _rueckseite(raum, m, d):
+			rueck += 1
+	return rueck >= 3
+
+func _rueckseite(raum: PhysicsDirectSpaceState3D, m: Vector3, d: Vector3) -> bool:
+	var q := PhysicsRayQueryParameters3D.create(m, m + d * 80.0, 1)
+	var h := raum.intersect_ray(q)
+	if h.is_empty():
+		return false
+	q.hit_back_faces = false
+	var v := raum.intersect_ray(q)
+	return v.is_empty() or v.position.distance_to(m) > h.position.distance_to(m) + 0.01
 
 func _kreis_punkt() -> Vector3:
 	return platz + Vector3(cos(winkel) * KREIS, SCHWEBEN + 0.12 * sin(zeit * 0.9), sin(winkel) * KREIS)

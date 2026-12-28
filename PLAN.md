@@ -147,3 +147,10 @@ Neuer Arbeitsordner: lost-knight-duell/Quellen/bau (Skripte) und …/work (Zwisc
 - Töne nur aus echten Aufnahmen. Musik Kevin MacLeod (CC BY 4.0) mit Nennung im Menü.
 - Credits: Ritterin „Angel Paladin“ von Sara Yilmaz (CC BY 4.0, verändert). Für die Dämonin und das Schild die Credits erfragen und eintragen.
 - Nach jeder größeren Änderung: Backup (Quellen/bau/bak/vN), Notizen in notes.md ergänzen, neu exportieren.
+
+## 7. Stand 28.12. (spaet)
+- Adler: _innen() in adler.gd prueft, ob ein Platz in einem geschlossenen Kartenblock liegt (Rueckseiten-Treffer).
+- Wandabstand: spielerin.gd _wand_abstand() schiebt Koerper, Fluegel, Schild und (in Ruhe) Schwert sanft von Waenden weg; Schalter wand_abstand_an.
+- Dämonin: Brustknochen brustL/brustR (Quellen/bau/daemon_wippe.py) fuer dieselbe Wipp-Physik wie die Ritterin. Mantel-Mitte durch den Rock der Ritterin ersetzt: lila mit Goldkanten, laengere Seitenteile, gleiche Rockketten und Federphysik (Quellen/bau/daemon_rock.py, Sicherung bak/v13). Rock weht bei beiden beim Sprinten hoch (rock_hoch in _rock()).
+- Finisher (Spiel/finisher.gd): nur bei Tod durch Schwert-Hieb. Siegerin tritt vor, zwei Hiebe schlitzen die Kleidung auf (Stuecke fallen und bleiben liegen), darunter die Ult-Variante, Kamera faehrt einmal herum; Dauer 4,6 s, online auf beiden Seiten, Host verzoegert die naechste Runde. Tod durch Faehigkeiten/Absturz wie bisher.
+- Online-Steuerung: der eigene Koerper ist weiterhin das eigene Geraet; gespielt wurde zuletzt per Tailscale + Direkt per IP. Steam: netsock-Patch wird bei SLSsteam automatisch geladen (noch nicht mit dem Freund bestaetigt).
