@@ -6,7 +6,7 @@
 #   so weit nach aussen geschoben, dass er Koerper und Beine nicht durchdringt; die Seitenteile werden laenger (Ketten dort feiner unterteilt),
 #   vorne reichen die Rueschen etwas tiefer und enden in einem geraden Saum mit Goldband.
 # - Koerper: unter Schurz und Schleppe fehlte Flaeche (Po, Hueften, Oberschenkel); sie wird aus der Form des Ult-Koerpers geflickt
-#   (Gewichte von dort, Hautfarbe aus der eigenen Textur). Das zerfranste Body-Vorderteil wird unter dem Saum gerade abgeschnitten.
+#   (Geometrie und Gewichte von dort, Textur gespiegelt von der heilen Seite). Das zerfranste Body-Vorderteil wird unter dem Saum gerade abgeschnitten.
 # - Animationen: rock<k>_0 folgt den Oberschenkeln wie bei der Ritterin (minigame/Quellen/bau/anim_neu.py), den Rest macht im Spiel die Federphysik.
 # - Neue Textur: Struktur des Ritterin-Rocks, umgefaerbt in dunkles Violett mit altgoldenen Kanten und dezentem Stoffmuster.
 import bpy, bmesh, sys, math, numpy as np
@@ -57,7 +57,7 @@ if not NUR_BILD:
     # ---------------------------------------------------------------- 1b. Vorderteil unten gerade abschneiden, Loecher im Koerper flicken
     # Das Netz der Daemonin ist aus einem Stueck: unter Schurz und Schleppe hing auch Koerperflaeche (Po, Hueften, Oberschenkel) an den
     # rock-Knochen und ist mit ihnen weggefallen. Geflickt wird mit der Form des Ult-Koerpers (gleiches Skelett, dessen Gewichte),
-    # knapp unter der Oberflaeche der Daemonin, in Hautfarbe aus ihrer eigenen Textur (gleiches Material, also gleiche Darstellung im Spiel).
+    # knapp unter der Oberflaeche der Daemonin, mit ihrer eigenen Textur (gleiches Material, also gleiche Darstellung im Spiel).
     from mathutils.bvhtree import BVHTree
     from mathutils.kdtree import KDTree
     uk=bpy.data.objects['UltKoerper']; ukm=uk.data
@@ -187,6 +187,20 @@ if not NUR_BILD:
     for n_ in ugn:
         if n_ not in dm.vertex_groups: dm.vertex_groups.new(name=n_)
     gidx={n_:dm.vertex_groups[n_].index for n_ in ugn}
+    # Flicken (Form des Ult-Koerpers) bekommen die Originaltextur der Daemonin: UV der gespiegelten Stelle (heile Seite),
+    # sonst der naechsten Stelle; ueber UV-Naehte hinweg die Flaeche einheitlich (UV ihrer Mitte). Keine eigene Farbflaeche.
+    FUV=[np.array([l[uvl].uv[:] for l in f_.loops]) for f_ in FD_]; FCO=[np.array([v_.co[:] for v_ in f_.verts]) for f_ in FD_]
+    def uv_an(p):
+        for q in (Vector((.01-p[0],p[1],p[2])),Vector(p)):
+            h=bvhD.find_nearest(q)
+            if h[0] is None or h[3]>.025: continue
+            w=1/(np.linalg.norm(FCO[h[2]]-np.array(h[0][:]),axis=1)+1e-5); u=(FUV[h[2]]*w[:,None]).sum(0)/w.sum()
+            if ist_haut(texel(*u)): return tuple(u)
+        return tuple(best)
+    def uv_flaeche(f):
+        U=[uv_an(l.vert.co) for l in f.loops]
+        if np.ptp(np.array(U),axis=0).max()>.02: U=[uv_an(f.calc_center_median())]*len(U)
+        for l,u in zip(f.loops,U): l[uvl].uv=u
     nv=[]
     for k,j in enumerate(vi):
         v=bm.verts.new(PF[k]); nv.append(v)
@@ -195,14 +209,15 @@ if not NUR_BILD:
     for p_ in FL:
         try: f=bm.faces.new([nv[neu_i[j]] for j in p_.vertices])
         except ValueError: continue
-        f.material_index=0; f.smooth=True; uv_=best_d if schoss(f.calc_center_median()) else best
-        for l in f.loops: l[uvl].uv=uv_
+        f.material_index=0; f.smooth=True
+        if schoss(f.calc_center_median()):
+            for l in f.loops: l[uvl].uv=best_d
+        else: uv_flaeche(f)
     # d) kleine verbliebene Schlitze (geschlossene Randschleifen bis 40 Kanten) an den entfernten Stellen zufuellen
     re_=[e for e in bm.edges if e.is_boundary and all(.40<v.co.z<1.12 and kW.find(v.co)[2]<.04 for v in e.verts)]
     hf=bmesh.ops.holes_fill(bm,edges=re_,sides=40)['faces']
     for f in hf:
-        f.material_index=0; f.smooth=True
-        for l in f.loops: l[uvl].uv=best
+        f.material_index=0; f.smooth=True; uv_flaeche(f)
     if hf: bmesh.ops.triangulate(bm,faces=hf)
     print('ROCK Schlitze zugefuellt',len(hf))
     bm.to_mesh(me); bm.free()
