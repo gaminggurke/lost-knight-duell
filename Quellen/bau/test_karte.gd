@@ -43,6 +43,12 @@ func run() -> void:
 	await warte(1.5)
 	s = m.get_node("Spielerin")
 	m.hud.visible = true
+	var G = load("res://grafik.gd")
+	var stufe_vorher: int = G.stufe
+	if args.size() > 2:
+		G.setzen(int(args[2]))
+		await warte(0.5)
+	print("T: Grafikstufe ", G.NAMEN[G.stufe])
 	print("T: Spielerin ", s.global_position, " Puppe ", m.puppe.global_position if m.puppe else Vector3.ZERO)
 	# Orbs und Adler: liegen sie im Feld?
 	var orbs: Array = m.orbs.orbs if "orbs" in m.orbs else []
@@ -106,4 +112,6 @@ func run() -> void:
 	s._versetzen(Vector3(-20, 5, 40))
 	await warte(0.3)
 	print("T: Grenze nachher ", s.global_position, " im Feld ", K.im_feld(s.global_position))
+	if G.stufe != stufe_vorher:
+		G.setzen(stufe_vorher)
 	quit()

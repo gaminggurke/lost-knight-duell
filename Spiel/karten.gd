@@ -22,6 +22,7 @@ static func daten() -> Dictionary:
 				"decke": 24.0, # so hoch kann man fliegen
 				"orb_hoehe": 12.0, # Orbs liegen auf Boeden bis zu dieser Hoehe
 				"adler_hoehe": 17.5, # die obere Halle liegt bei 16,7 m, darueber sind nur Daecher
+				"adler_rand": 7.0, # der Adler erscheint nur so nah am Rand des Spielfelds
 				"obergeschoss": true, "ohne_kollision": [],
 			},
 			"whitechapel": {
@@ -31,6 +32,7 @@ static func daten() -> Dictionary:
 				"puppe": [Vector3(0, 0, -7), Vector3(3, 0, -5), Vector3(-3, 0, -6), Vector3(0, 0, -10), Vector3(0, 0, 6), Vector3(0, 0, -4)],
 				"rand": PackedVector2Array(FELD2.RAND),
 				"decke": 20.0, "orb_hoehe": 1.6, "adler_hoehe": 2.0,
+				"adler_rand": 3.5, # die Gasse ist nur gut 13 m breit: nah an den Hauswaenden
 				"obergeschoss": false,
 				# Laub, Gras und der Zeppelin am Himmel bremsen niemanden
 				"ohne_kollision": ["baum-arbre", "Leaves", "3td_Africa", "zeppelin", "aussenboden"],

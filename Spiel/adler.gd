@@ -217,7 +217,7 @@ func _platz():
 		var z := zp.z
 		# nur in einem Streifen am Rand der Karte
 		var zum_rand := KARTEN.zum_rand(zp)
-		if zum_rand < 1.0 or (zum_rand > RAND and versuch < 150):
+		if zum_rand < 1.0 or (zum_rand > float(KARTEN.k().get("adler_rand", RAND)) and versuch < 150):
 			continue
 		var boeden: Array[Vector3] = []
 		var oben := 32.0
