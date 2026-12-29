@@ -62,6 +62,7 @@ const MAUS := 0.0025
 const ROCK_WIND := 0.9 # Staerke des Fahrtwinds am Rock (nur Figuren mit "rock_wind")
 const ROCK_FOLGEN := Vector3(0.9, 0.95, 0.9) # so viel der Bewegung macht der Bezugspunkt des Rocks mit (Rest = Traegheit)
 const ROCK_AUFTRIEB := 0.3 # wie weit der Wind den Rock dabei nach oben hebt
+const ROCK_VORN_STEIF := 4.0 # Daemonin: Steifigkeit der vorderen Rockketten (hinten und seitlich 1.5)
 const ROCK_BAUSCH := 1.3 # im freien Fall und bei Hieben im Stand: so stark bauscht sich der Rock rundum auf
 const OBERKOERPER := ["spine", "chest", "neck", "head", "clav", "upperarm", "forearm", "hand", "wing"]
 
@@ -74,7 +75,8 @@ const FIGUREN := {
 		"klinge_a": Vector3(-0.511, 0.101, 0.414), "klinge_0": Vector3(-0.438, 0.846, 0.331), "klinge_b": Vector3(-0.520, 0.002, 0.425),
 		# Ult: zerspringt mit dem Koerper; ult_aus = Materialien im Ult-Koerper, die waehrend der Ult unsichtbar sind
 		"koerper": "Daemonin", "huelle": ["Innenhaut", "Rock"], "ult_aus": ["Stoff_Top", "Stoff_Hose", "Knopf"], "violett": true, "haut_schatten": true, "x": "unsichtbar",
-		"rock_wind": true}, # Rock weht im Fahrtwind (gegen die Bewegung), siehe _rock
+		"rock_wind": true, # Rock weht im Fahrtwind (gegen die Bewegung), siehe _rock
+		"bein_kapsel": 0.10}, # Oberschenkel als Kapsel (Radius): sie sind kraeftiger, sonst drueckt das Bein beim Sprinten durch den Rock
 }
 static var figur := "ritterin" # Auswahl im Hauptmenue (die gespielte Figur)
 var art := "" # Figur dieser Instanz (leer = figur). Die Uebungspuppe ist die jeweils andere.
@@ -431,12 +433,17 @@ func _physik_knochen() -> void:
 			rock_aussen.append(aussen.normalized())
 			# bei der Ritterin wehen die zwei langen Seitenteile (rock3, rock9) weniger hoch; der Rock der Daemonin ist rundum gleich
 			rock_faktor.append(0.4 if art == "ritterin" and k in ["rock3", "rock9"] else 1.0)
+			if traegheit_rock:
+				# vorn folgt der Rock der Animation (dort geht er mit dem Oberschenkel mit) enger, sonst drueckt das Bein beim Sprinten durch
+				var vorn := aussen.normalized().dot(Vector3.BACK)
+				sim.set_stiffness(i, lerpf(1.5, ROCK_VORN_STEIF, smoothstep(0.2, 0.8, vorn)))
 	rock_sim = sim
 	# Koerper als Kapseln, damit Haare und Rock nicht hindurchfallen
 	_kapsel(sim, "chest", "neck", 0.105)
 	_kapsel(sim, "spine", "chest", 0.10)
-	_kapsel(sim, "thighR", "shinR", 0.075)
-	_kapsel(sim, "thighL", "shinL", 0.075)
+	var bein: float = FIGUREN[art].get("bein_kapsel", 0.075)
+	_kapsel(sim, "thighR", "shinR", bein)
+	_kapsel(sim, "thighL", "shinL", bein)
 	_kapsel(sim, "shinR", "footR", 0.055)
 	_kapsel(sim, "shinL", "footL", 0.055)
 

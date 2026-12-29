@@ -1,5 +1,5 @@
 # Daemonenkoenigin: ganzer Unterleib (Huefte, Po, Schoss, Beine bis zu den Stiefeln) aus dem Ult-Koerper statt der geflickten Haut.
-# Kette: ... -> daemon_rock.py -> daemon_rock2.py -> hier -> daemon_export.py. Aufruf: blender -b --python daemon_unterleib.py -- <work>
+# Kette: ... -> daemon_rock.py -> daemon_rock2.py -> hier -> daemon_rock3.py -> daemon_stiefel.py -> daemon_export.py. Aufruf: blender -b --python daemon_unterleib.py -- <work>
 # Liest work/daemon_rock2.blend, schreibt work/daemon_unterleib.blend.
 # - Vorab am Ult-Koerper: kleine Brustwarzen und eine dezente Andeutung der Scham (Form und Vertexfarbe); der Unterleib uebernimmt sie.
 # - Verschiebung auf die alte Oberflaeche entlang weich gemittelter Normalen: Pofalte und Scham behalten die Form des Ult-Koerpers.

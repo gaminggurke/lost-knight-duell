@@ -3,7 +3,7 @@
 # Dazu ein gleichmaessiges Federgeruest: 18 Ketten im 20-Grad-Abstand um das Becken, je 2 Glieder vom Bund bis zum Saum;
 # Gewichte weich nach Winkel (zwischen zwei Ketten) und Hoehe (oben am Becken, nach unten an den Gliedern). Wie bei der Ritterin
 # folgt rock<k>_0 in den Animationen teilweise den Oberschenkeln, den Rest macht im Spiel die Federphysik.
-# Kette: ... -> daemon_unterleib.py -> hier -> daemon_export.py. Aufruf: blender -b --python daemon_rock3.py -- <work> [bild <ordner>]
+# Kette: ... -> daemon_unterleib.py -> hier -> daemon_stiefel.py -> daemon_export.py. Aufruf: blender -b --python daemon_rock3.py -- <work> [bild <ordner>]
 # Liest work/daemon_unterleib.blend, schreibt work/daemon_rock3.blend. Der alte Rock (Netz, Knochen, Animationsspuren, Bilder) faellt weg.
 import bpy, bmesh, sys, math, numpy as np
 from mathutils import Vector, Quaternion
@@ -168,7 +168,8 @@ tn=tx(B_N); nm=nt.nodes.new('ShaderNodeNormalMap'); nt.links.new(tn.outputs['Col
 mt.use_backface_culling=False
 me.materials.clear(); me.materials.append(mt)
 # ---------------------------------------------------------------- 6. Federketten (12 x 2 Glieder) und Gewichte
-NK=18; GELENK_R=.03; PHI=(AD+np.arange(NK)*360.0/NK)%360; Z_KOPF,Z_SAUM=1.075,LAGEN[-1]['saum']
+NK=18; GELENK_R=.03; BEIN_KAPSEL=.10; SPITZE=.11; # wie im Spiel (spielerin.gd: bein_kapsel, Gelenkradius, verlaengertes Kettenende)
+PHI=(AD+np.arange(NK)*360.0/NK)%360; Z_KOPF,Z_SAUM=1.075,LAGEN[-1]['saum']
 def seg(p,a,b):
     ab=b-a; t=np.clip(((p-a)@ab)/(ab@ab),0,1); return np.linalg.norm(p-(a+np.outer(t,ab)),axis=1)
 def bein_abstand(p):
@@ -179,12 +180,15 @@ gel=[]
 for k,phi in enumerate(PHI):
     kopf=punkt(phi,Z_KOPF,float(H(phi,Z_KOPF))+.006)
     rs=float(H(phi,Z_SAUM))+LAGEN[-1]['g1']*.8; ende=punkt(phi,Z_SAUM,rs)
-    for _ in range(40): # Gelenke mit Abstand zu den Beinkapseln (7,5 cm + Gelenkradius, im Spiel 3 cm)
+    # Gelenke liegen auf dem Rock (sonst wirkt die Kollision mit den Beinen erst, wenn der Stoff schon im Bein steckt); nur wo sie
+    # sehr nah am Bein liegen, ein Stueck nach aussen. Im Spiel halten die Beinkapseln (10 cm + Gelenk 3 cm) den Rock dann vom Bein weg.
+    for _ in range(40):
         mitte=(kopf+ende)/2
         if bein_abstand(ende)[0]>=.077+GELENK_R and bein_abstand(mitte)[0]>=.077+GELENK_R: break
         rs+=.003; ende=punkt(phi,Z_SAUM,rs)
     gel.append((kopf,(kopf+ende)/2,ende))
-print('R3 Ketten: Abstand zu den Beinkapseln mm (min ueber Mitte/Ende)',[int(min(bein_abstand(m)[0],bein_abstand(e)[0])*1000) for _,m,e in gel])
+print('R3 Ketten: Abstand zu den Beinkapseln mm (min ueber Mitte/Ende/Spitze)',[int(min(bein_abstand(m)[0],bein_abstand(e)[0],bein_abstand(e+(e-m)/np.linalg.norm(e-m)*SPITZE)[0])*1000) for _,m,e in gel])
+print('R3 Ketten: Ende ueber dem Saum hinaus mm',[int((np.linalg.norm(e[:2]-C0)-float(H(PHI[k],Z_SAUM)))*1000) for k,(_,m,e) in enumerate(gel)])
 bpy.ops.object.select_all(action='DESELECT'); bpy.context.view_layer.objects.active=ao; ao.select_set(True); bpy.ops.object.mode_set(mode='EDIT')
 hb=ao.data.edit_bones['hips']
 for k,(a,b,c) in enumerate(gel):
@@ -193,7 +197,11 @@ for k,(a,b,c) in enumerate(gel):
 bpy.ops.object.mode_set(mode='OBJECT')
 P=np.empty(len(me.vertices)*3); me.vertices.foreach_get('co',P); P=P.reshape(-1,3)
 tv=np.degrees(np.arctan2(P[:,0]-C0[0],-(P[:,1]-C0[1])))%360
-R_=ss((1.100-P[:,2])/(1.100-1.000)) # Anteil der Ketten: oben am Becken, ab 1,00 m ganz an den Ketten
+# Anteil der Ketten: hinten oben am Becken, ab 1,00 m ganz an den Ketten. Vorn und an den Seiten (ueber den Leisten) bleibt die oberste
+# Lage und der sichtbare Anfang der zweiten bis 1,005 m an der Haut darunter, sonst drueckt der Oberschenkel beim Anheben (Sprint)
+# durch den Stoff; ab 0,935 m ganz an den Ketten.
+rel_=((tv-AD+180)%360)-180; fs_=1-ss((np.abs(rel_)-100)/40)
+R_=ss((1.100-P[:,2])/(1.100-1.000))*(1-fs_)+ss((1.005-P[:,2])/(1.005-.935))*fs_
 a_=((tv-PHI[0])%360)/(360.0/NK); k0=np.floor(a_).astype(int)%NK; fr=a_-np.floor(a_); k1=(k0+1)%NK
 zm=np.array([g[1][2] for g in gel])
 def L1(k): return ss((zm[k]+.03-P[:,2])/.06)

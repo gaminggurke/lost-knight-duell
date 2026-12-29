@@ -9,6 +9,7 @@ var blick := 0.0
 var bereit := false
 var tasten := {}
 var abstand := 3.0
+var tief := 0.0 # Option "tief": Kamera auf Knie und Stiefel
 var ablauf := "lauf"
 var schritte := {}
 func einmal(n: String, wann: float) -> bool:
@@ -29,8 +30,8 @@ func _fall(delta: float) -> bool:
 	blick = lerp_angle(blick, atan2(vor.x, vor.z), 1.0 - exp(-3.0 * delta))
 	var r := Vector3(sin(blick), 0, cos(blick)).rotated(Vector3.UP, deg_to_rad(-60.0))
 	var h := hueften()
-	cam.global_position = h + r * abstand + Vector3.UP * 0.1
-	cam.look_at(h + Vector3.DOWN * 0.15, Vector3.UP)
+	cam.global_position = h + r * abstand + Vector3.UP * (0.1 - tief)
+	cam.look_at(h + Vector3.DOWN * (0.15 + tief), Vector3.UP)
 	if t > 9.0:
 		print("T: fertig fall ", s.global_position)
 		return true
@@ -76,8 +77,8 @@ func _process(delta: float) -> bool:
 	if t > 7.6: w = -90.0
 	var r := Vector3(sin(blick), 0, cos(blick)).rotated(Vector3.UP, deg_to_rad(w))
 	var h := hueften()
-	cam.global_position = h + r * abstand + Vector3.UP * 0.1
-	cam.look_at(h + Vector3.DOWN * 0.15, Vector3.UP)
+	cam.global_position = h + r * abstand + Vector3.UP * (0.1 - tief)
+	cam.look_at(h + Vector3.DOWN * (0.15 + tief), Vector3.UP)
 	if t > 9.5:
 		print("T: fertig ", s.global_position, " v ", v.length())
 		return true
@@ -88,6 +89,8 @@ func run() -> void:
 	S.figur = args[0] if args.size() > 0 else "daemon"
 	if "fall" in args:
 		ablauf = "fall"
+	if "tief" in args:
+		tief = 0.5
 	change_scene_to_file("res://main.tscn")
 	await warte(3.0)
 	m = root.get_node("Main")
@@ -100,7 +103,7 @@ func run() -> void:
 	m.hud.visible = false
 	if "klar" in args:
 		# fuer die Rock-Pruefung: Umhang, Schild und Schwert ausblenden, Kamera naeher
-		abstand = 1.8
+		abstand = 1.8 if tief == 0.0 else 1.4
 		for n in s.modell.find_children("*", "MeshInstance3D", true, false):
 			if n.name.begins_with("Umhang") or n.name.begins_with("Schild") or n.name.begins_with("Schwert") or n.name.begins_with("Mantel"):
 				n.visible = false

@@ -1,5 +1,5 @@
 # Testvideo im Spiel (GPU, headless gamescope): Figur sprintet/faellt auf einer freien Flaeche, Kamera folgt.
-# Aufruf: bash Quellen/bau/video.sh <ritterin|daemon> <name>   (KLAR=klar: Umhang/Schild aus, naeher; KLAR="klar fall": Fall und Hiebe)
+# Aufruf: bash Quellen/bau/video.sh <ritterin|daemon> <name>   (KLAR=klar: Umhang/Schild aus, naeher; KLAR="klar fall": Fall und Hiebe; KLAR="klar tief": Kamera auf die Stiefel)
 # Ergebnis: /tmp/opencode/vid/<name>.mp4 und Einzelbilder /tmp/opencode/vid/<name>/f_*.png (ab Sekunde SS, Standard 5)
 set -u
 D=/var/home/cornichon/Downloads/lost-knight-duell
