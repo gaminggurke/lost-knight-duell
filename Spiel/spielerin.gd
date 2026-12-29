@@ -43,6 +43,15 @@ const WIPPE := preload("res://wippe.gd")
 const BLICK := preload("res://blick.gd")
 const UMHANG := preload("res://umhang.gd")
 const FARBE := preload("res://farbe.gd")
+const BOGEN := preload("res://bogen.gd")
+# Bogenschuetzinnen (PLAN_BOGEN.md 4.2): E = Dash
+const DASH_WEITE := 5.5
+const DASH_DAUER := 0.2
+const DASH_SCHUTZ := 0.25 # so lange unverwundbar (auch gegen Adler und E)
+const DASH_FOLGE := 3 # so viele Dashes hintereinander
+const DASH_FENSTER := 3.0 # ... innerhalb dieser Zeit nach dem ersten, danach laedt E (SPEZIAL_ABKLINGZEIT)
+const BOGEN_GEHEN := 1.6 # so schnell geht sie beim Spannen oder Zielen
+const SCHWEBEN := 0.5 # spannt sie im Flug, sinkt sie so langsam (m/s)
 const MAX_LEBEN := 1000 # Duell: lange Lebensleiste
 const BLOCK_ABKLINGZEIT := 1.5
 const FLUG := 4.2
@@ -76,8 +85,31 @@ const FIGUREN := {
 		"koerper": "Daemonin", "huelle": ["Innenhaut", "Rock"], "ult_aus": ["Stoff_Top", "Stoff_Hose", "Knopf"], "violett": true, "haut_schatten": true, "x": "unsichtbar",
 		"rock_wind": true, # Rock weht im Fahrtwind (gegen die Bewegung), siehe _rock
 		"bein_kapsel": 0.10}, # Oberschenkel als Kapsel (Radius): sie sind kraeftiger, sonst drueckt das Bein beim Sprinten durch den Rock
+	# Bogenschuetzinnen (PLAN_BOGEN.md): Linksklick spannt, Rechtsklick zielt, E = Dash, X = Eis- bzw. Feuerpfeil.
+	# "platzhalter": bis ihre Modelle fertig sind, leihen sie sich Ritterin bzw. Daemonin (ohne Schild, mit einfachem Bogen).
+	"frost": {"name": "Frostschützin", "modell": "res://modelle/ritterin.glb", "platzhalter": true, "waffe": "bogen",
+		"klinge_a": Vector3(-0.483, 0.105, 0.392), "klinge_0": Vector3(-0.335, 0.86, 0.185), "klinge_b": Vector3(-0.503, 0.012, 0.419),
+		"koerper": "Ritterin", "ult_aus": ["Stoff_Top", "Stoff_Hose", "Knopf"], "haut_schatten": true, "x": "eis", "ton": "eis",
+		"effekt": Color(0.55, 0.88, 1.0), "pfeil_schaft": Color(0.94, 0.94, 0.92), "pfeil_feder": Color(0.45, 0.70, 1.0),
+		"bogen_farbe": Color(0.93, 0.94, 0.96), "bogen_zier": Color(0.72, 0.80, 0.92), "sehne": Color(0.90, 0.95, 1.0)},
+	"flamme": {"name": "Flammenschützin", "modell": "res://modelle/daemon.glb", "platzhalter": true, "waffe": "bogen",
+		"klinge_a": Vector3(-0.511, 0.101, 0.414), "klinge_0": Vector3(-0.438, 0.846, 0.331), "klinge_b": Vector3(-0.520, 0.002, 0.425),
+		"koerper": "Daemonin", "huelle": ["Innenhaut", "Rock"], "ult_aus": ["Stoff_Top", "Stoff_Hose", "Knopf"], "haut_schatten": true, "x": "feuer", "ton": "feuer",
+		"rock_wind": true, "bein_kapsel": 0.10,
+		"effekt": Color(1.0, 0.45, 0.15), "pfeil_schaft": Color(0.09, 0.08, 0.08), "pfeil_feder": Color(0.85, 0.12, 0.08),
+		"bogen_farbe": Color(0.08, 0.07, 0.07), "bogen_zier": Color(0.90, 0.70, 0.30), "sehne": Color(0.95, 0.90, 0.85)},
 }
 static var figur := "ritterin" # Auswahl im Hauptmenue (die gespielte Figur)
+static var gegner_figur := "" # Training: Figur des Uebungsgegners ("" = passend zur eigenen, standard_gegner)
+
+## Naechste Figur in der Reihe (Knoepfe im Menue)
+static func naechste_figur(f: String) -> String:
+	var l: Array = FIGUREN.keys()
+	return l[(l.find(f) + 1) % l.size()]
+
+## Uebungsgegner, wenn nichts gewaehlt ist: Schwertkaempferinnen gegeneinander, Bogenschuetzinnen gegen eine Schwertkaempferin
+static func standard_gegner(f: String) -> String:
+	return {"ritterin": "daemon", "daemon": "ritterin", "frost": "ritterin", "flamme": "daemon"}.get(f, "ritterin")
 var art := "" # Figur dieser Instanz (leer = figur). Die Uebungspuppe ist die jeweils andere.
 var puppe := false # Uebungsgegner im Training: laeuft allein herum, keine Steuerung, keine Kamera
 var netz := false # Netz-Gegnerin im Online-Duell: Figur der anderen Spielerin, Zustand kommt aus sync.gd
@@ -190,6 +222,17 @@ var ult_effekt: Node3D
 var power_effekt: Node3D # power.gd: Aufreiss-Effekt des Power-ups (Taste X der Ritterin)
 var im_finisher := false # finisher.gd steuert die Figur (keine Steuerung, kein Netz-Zustand, keine Treffer)
 var finisher_tod := false # durch Schwerthieb besiegt: Finisher statt Umfallen, sie bleibt bis zur naechsten Runde stehen
+var bogen: Node3D = null # Bogenschuetzinnen: Bogen, Zielen und Pfeile (bogen.gd)
+var farb_ton := "" # Effektfarbe der Bogenschuetzinnen (farbe.gd): "eis" oder "feuer"
+var zustand_fx: Node = null # Eis und Feuer auf dieser Figur (zustand.gd)
+var dash_zeit := 0.0 # E der Bogenschuetzinnen: laufender Dash (Sekunden seit Beginn)
+var dash_nr := 0 # so viele Dashes der laufenden Folge sind verbraucht
+var dash_fenster := 0.0 # so lange gehen noch weitere Dashes der Folge
+var dash_richtung := Vector3.ZERO
+var dash_art := "" # zurueck, links, rechts, vor, salto
+var dash_boden := true # am Boden begonnen: nie von allein in den Abgrund
+var dash_yaw := 0.0 # Blickrichtung des Modells beim Start
+var dash_bild := 0.0 # Takt der Nachbilder
 
 func start(p: Vector3) -> void:
 	startpunkt = p
@@ -204,7 +247,8 @@ func _ready() -> void:
 		add_to_group("gegner")
 	# Effekte entstehen in der Farbe dieser Figur, auch bei Puppe und Netz-Gegnerin
 	violett = FIGUREN[art].get("violett", false)
-	FARBE.violett = violett
+	farb_ton = FIGUREN[art].get("ton", "")
+	FARBE.fuer(self)
 	if not geladen.has(art):
 		geladen[art] = load(FIGUREN[art].modell)
 	modell = geladen[art].instantiate()
@@ -245,7 +289,14 @@ func _ready() -> void:
 	_schwertspur()
 	hand_alt = modell.find_child("HandL", true, false)
 	hand_neu = modell.find_child("FaustL", true, false)
-	hand_neu.visible = false
+	if hand_neu:
+		hand_neu.visible = false
+	if FIGUREN[art].get("waffe", "") == "bogen":
+		# Bogenschuetzinnen haben keinen Schild (Platzhalter: der Schild der geliehenen Figur kommt ganz weg)
+		var sch := modell.find_child("Schild", true, false)
+		if sch:
+			sch.get_parent().remove_child(sch)
+			sch.queue_free()
 	effekt = SPEZIAL.new()
 	add_child(effekt)
 	effekt.einrichten(self, klinge_0, klinge_b)
@@ -255,7 +306,13 @@ func _ready() -> void:
 	power_effekt = preload("res://power.gd").new()
 	add_child(power_effekt)
 	power_effekt.einrichten(self)
+	if FIGUREN[art].get("waffe", "") == "bogen":
+		bogen = BOGEN.new()
+		bogen.name = "Bogen"
+		add_child(bogen)
+		bogen.einrichten(self)
 	FARBE.violett = FIGUREN[figur].get("violett", false) # wieder die Farbe der eigenen Figur
+	FARBE.ton = FIGUREN[figur].get("ton", "")
 # ---------------------------------------------------------------- Animation
 const LAGEN := ["idle", "walk", "run", "air", "fly", "glide", "death"]
 
@@ -542,13 +599,19 @@ func _unhandled_input(ev: InputEvent) -> void:
 	if not steuerbar or im_finisher:
 		return
 	if ev is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-		kamera_yaw -= ev.relative.x * MAUS
-		kamera_pitch = clampf(kamera_pitch - ev.relative.y * MAUS, -1.2, 0.9)
+		var m := MAUS * (0.6 if bogen and bogen.zielt else 1.0) # beim Zielen feiner
+		kamera_yaw -= ev.relative.x * m
+		kamera_pitch = clampf(kamera_pitch - ev.relative.y * m, -1.2, 0.9)
+	elif ev is InputEventMouseButton and not ev.pressed:
+		if ev.button_index == MOUSE_BUTTON_LEFT and bogen:
+			bogen.spannen(false) # Bogen: loslassen = Schuss
 	elif ev is InputEventMouseButton and ev.pressed:
 		match ev.button_index:
 			MOUSE_BUTTON_LEFT:
 				if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 					Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+				elif bogen:
+					bogen.spannen(true) # Bogen: halten = spannen
 				else:
 					angreifen()
 			MOUSE_BUTTON_WHEEL_UP:
@@ -566,6 +629,9 @@ func _unhandled_input(ev: InputEvent) -> void:
 
 ## Taste E: Schild auf den Ruecken, Schwert beidhaendig, Vorstoss und Drehung
 func besondere_attacke() -> void:
+	if bogen:
+		_dash_start()
+		return
 	if not lebt() or ult_zeit > 0.0 or spezial_zeit > 0.0 or hieb_sturz > 0.0 or spezial_pause > 0.0:
 		return
 	if angriff_zeit > 0.0:
@@ -844,14 +910,172 @@ func _spezial_ende() -> void:
 	sturz = false
 	spezial_zeit = 0.0
 	Engine.time_scale = 1.0
-	hand_neu.visible = false
-	hand_alt.visible = true
+	if hand_neu:
+		hand_neu.visible = false
+	if hand_alt:
+		hand_alt.visible = true
 	modell.rotation.y = wrapf(modell.rotation.y, -PI, PI)
 	aufgespiesst.clear()
+
+# ---------------------------------------------------------------- Dash (E der Bogenschuetzinnen)
+## Kurzer Dash in Laufrichtung (ohne Taste nach hinten), bis zu drei innerhalb von 3 s, danach laedt E 25 s.
+## r: Richtung von aussen (Uebungsgegner), sonst aus WASD und Kamera.
+func _dash_start(r := Vector3.ZERO) -> void:
+	if not lebt() or ult_zeit > 0.0 or dash_zeit > 0.0 or im_finisher or eingefroren():
+		return
+	if dash_nr >= DASH_FOLGE or (dash_nr == 0 and spezial_pause > 0.0) or (dash_nr > 0 and dash_fenster <= 0.0):
+		return
+	if r == Vector3.ZERO and (puppe or netz):
+		r = -modell.global_basis.z # Uebungsgegner ohne Vorgabe: nach hinten
+	elif r == Vector3.ZERO:
+		var ein := Vector3(_taste(KEY_D) - _taste(KEY_A), 0, _taste(KEY_S) - _taste(KEY_W))
+		if ein.length() < 0.1:
+			ein = Vector3.BACK # ohne Taste: nach hinten
+		r = ein.normalized().rotated(Vector3.UP, kamera_yaw)
+	r.y = 0.0
+	if r.length() < 0.01:
+		return
+	dash_richtung = r.normalized()
+	dash_nr += 1
+	if dash_nr == 1:
+		dash_fenster = DASH_FENSTER
+	dash_zeit = 0.0001
+	dash_bild = 0.0
+	schutz = maxf(schutz, DASH_SCHUTZ)
+	dash_boden = boden
+	# Art der Bewegung zur Blickrichtung: zurueck gleiten, zur Seite drehen, vor springen, der dritte zurueck ist ein Salto
+	var vor := Vector3(-sin(kamera_yaw), 0, -cos(kamera_yaw))
+	var dv := dash_richtung.dot(vor)
+	if dv < -0.5:
+		dash_art = "salto" if dash_nr == DASH_FOLGE else "zurueck"
+	elif dv > 0.5:
+		dash_art = "vor"
+	else:
+		dash_art = "rechts" if dash_richtung.dot(vor.cross(Vector3.UP)) > 0.0 else "links"
+	dash_yaw = modell.rotation.y
+	if dash_art == "vor":
+		dash_yaw = atan2(dash_richtung.x, dash_richtung.z)
+	blockt = false
+	stoss = Vector3.ZERO
+	_ton("schwung", -5.0, 1.4, 0.06)
+	_ton("fluegel", -12.0, 1.6, 0.06)
+	_melde("dash", [dash_richtung, dash_art])
+
+func _dash_takt(delta: float) -> void:
+	dash_zeit += delta
+	var k := clampf(dash_zeit / DASH_DAUER, 0.0, 1.0)
+	block_kraft = 0.0
+	baum.set("parameters/block/blend_amount", 0.0)
+	var tempo := DASH_WEITE / DASH_DAUER
+	velocity.x = dash_richtung.x * tempo
+	velocity.z = dash_richtung.z * tempo
+	if not boden:
+		velocity.y = 0.0 # in der Luft waagerecht
+	if dash_boden:
+		# Vom Boden aus nie von allein in den Abgrund (ueber eine Kante auf tieferen Boden geht)
+		var o := global_position + dash_richtung * 0.9 + Vector3.UP * 0.7
+		var unten := strahl(o, o + Vector3.DOWN * 60.0)
+		if unten.is_empty() or unten.position.y < -6.0:
+			velocity.x = 0.0
+			velocity.z = 0.0
+	folge = 16.0
+	var von := global_position
+	laufen(delta)
+	_traegheit_folgen(global_position - von, false)
+	_dash_haltung(k)
+	fuesse.soll = 1.0 if boden and dash_art == "zurueck" else 0.0
+	dash_bild -= delta
+	if dash_bild <= 0.0 and bogen and dash_zeit < DASH_DAUER * 0.9:
+		dash_bild = 0.055
+		bogen.nachbild()
+	if dash_zeit >= DASH_DAUER or not lebt():
+		_dash_ende()
+
+## Haltung im Dash (bis die Modelle eigene Bewegungen haben): zur Seite drehen, tief gleiten, vor springen, Salto
+func _dash_haltung(k: float) -> void:
+	var w := smoothstep(0.0, 1.0, k)
+	var yaw := dash_yaw
+	var flip := 0.0
+	var hub := 0.0
+	var neig := 0.0
+	match dash_art:
+		"links":
+			yaw = dash_yaw + TAU * w
+		"rechts":
+			yaw = dash_yaw - TAU * w
+		"zurueck":
+			hub = -0.22 * sin(PI * k)
+			neig = -0.30 * sin(PI * k)
+		"vor":
+			hub = 0.30 * sin(PI * k)
+			neig = 0.45 * sin(PI * k)
+		"salto":
+			flip = -TAU * w
+			hub = 0.45 * sin(PI * k)
+	var b := Basis(Vector3.UP, yaw)
+	if flip != 0.0:
+		# Drehung um die Hueftmitte
+		var dreh := Basis(b.x.normalized(), flip)
+		var mitte := Vector3.UP * 0.95
+		modell.basis = dreh * b
+		modell.position = mitte - dreh * mitte + Vector3.UP * hub
+	else:
+		modell.basis = b * Basis(Vector3.RIGHT, neig)
+		modell.position = Vector3.UP * hub
+
+func _dash_ende() -> void:
+	dash_zeit = 0.0
+	modell.position = Vector3.ZERO
+	modell.basis = Basis(Vector3.UP, wrapf(dash_yaw, -PI, PI))
+	# kaum Schwung danach: die Weite bleibt bei 5,5 m
+	velocity.x = dash_richtung.x * 1.2
+	velocity.z = dash_richtung.z * 1.2
+
+## Dash-Folge: nach dem dritten Dash oder 3 s nach dem ersten laedt E wieder (SPEZIAL_ABKLINGZEIT)
+func _dash_folge(delta: float) -> void:
+	if dash_nr <= 0:
+		return
+	dash_fenster = maxf(0.0, dash_fenster - delta)
+	if dash_zeit <= 0.0 and (dash_fenster <= 0.0 or dash_nr >= DASH_FOLGE):
+		dash_nr = 0
+		dash_fenster = 0.0
+		spezial_pause = SPEZIAL_ABKLINGZEIT
+
+## Wie viele Dashes gehen gerade noch (HUD)?
+func dash_rest() -> int:
+	if dash_nr > 0:
+		return DASH_FOLGE - dash_nr if dash_fenster > 0.0 else 0
+	return DASH_FOLGE if spezial_pause <= 0.0 else 0
+
+## Eispfeil (zustand.gd): eingefroren, keine Bewegung und keine Faehigkeiten
+func eingefroren() -> bool:
+	return zustand_fx != null and zustand_fx.eingefroren()
+
+## Mitte des Kopfes (Welt): Trefferkugel fuer Kopftreffer (pfeil.gd)
+var _kopf_k := -2
+func kopf_mitte() -> Vector3:
+	if _kopf_k == -2:
+		_kopf_k = skelett.find_bone("head")
+	if _kopf_k < 0:
+		return global_position + Vector3.UP * (1.62 + modell.position.y)
+	var g := skelett.global_transform * skelett.get_bone_global_pose(_kopf_k)
+	return g.origin + g.basis.y.normalized() * 0.10
+
+## bogen.gd: ein Pfeil ist abgeschossen (online fliegt bei der anderen eine Kopie zum Ansehen)
+func melde_schuss(p: Vector3, v: Vector3, a: String) -> void:
+	_melde("schuss", [p, v, a])
 
 ## Taste X: Faehigkeit der Figur. Daemonenkoenigin: 6,9 s unsichtbar (ein eigener Angriff beendet es frueher, Treffer nicht).
 ## Keine Abklingzeit: X geht nur, wenn die Ladung voll ist (X_LADUNG Hieb-Schaden am Gegner).
 func x_faehigkeit() -> void:
+	if bogen:
+		# Bogenschuetzinnen: der naechste Pfeil wird zum Eis- bzw. Feuerpfeil (PLAN_BOGEN.md 4.4)
+		if lebt() and x_ladung >= X_LADUNG and bogen.x_pfeil == "" and ult_zeit <= 0.0 and not eingefroren():
+			x_ladung = 0
+			bogen.x_laden(String(FIGUREN[art].x))
+			_ton("e_laden", -6.0, 1.5, 0.0)
+			_melde("x")
+		return
 	if FIGUREN[art].get("x", "") == "power":
 		_power_start()
 		return
@@ -871,7 +1095,7 @@ func _tarn_effekt() -> void:
 
 ## Ein Schwerthieb hat wirklich getroffen: laedt X auf (nicht waehrend X laeuft)
 func _x_laden(schaden: int) -> void:
-	if unsichtbar_zeit > 0.0 or power_zeit > 0.0 or x_ladung >= X_LADUNG:
+	if unsichtbar_zeit > 0.0 or power_zeit > 0.0 or x_ladung >= X_LADUNG or (bogen and bogen.x_pfeil != ""):
 		return
 	x_ladung = mini(X_LADUNG, x_ladung + schaden)
 	if x_ladung >= X_LADUNG:
@@ -1178,9 +1402,12 @@ func _tarn_ende_effekt() -> void:
 func getroffen(von: Vector3, _zug: Vector3, _punkt: Vector3, _schaden = 0, _kraft = 0.0) -> String:
 	return treffer(von, HIEB_SCHADEN, 0.35, true)
 
-## Farbe der Orbs, die sie sammeln darf (Ritterin gold, Daemonenkoenigin violett)
+## Farbe der Orbs, die sie sammeln darf (Ritterin gold, Daemonenkoenigin violett, Frostschuetzin eis, Flammenschuetzin feuer)
 func orb_farbe() -> String:
-	return "violett" if FIGUREN[art].get("violett", false) else "gold"
+	var d: Dictionary = FIGUREN[art if art != "" else figur]
+	if String(d.get("ton", "")) != "":
+		return String(d.ton) # Bogenschuetzinnen: "eis" bzw. "feuer"
+	return "violett" if d.get("violett", false) else "gold"
 
 ## Taste Q: Ult, laedt sich durch Orbs der eigenen Farbe auf. Antwort: wurde der Orb genommen?
 func orb() -> bool:
@@ -1192,6 +1419,8 @@ func orb() -> bool:
 	return true
 
 func ulti() -> void:
+	if bogen:
+		return # Goldpfeil der Bogenschuetzinnen: bogen_ult.gd (folgt)
 	if not lebt() or not steuerbar or ult_zeit > 0.0 or spezial_zeit > 0.0 or hieb_sturz > 0.0 or ult_ladung < ULT_ORBS:
 		return
 	for k in [1, 2, 3]:
@@ -1241,6 +1470,8 @@ func _ult_ende() -> void:
 	ult_effekt.stopp()
 
 func angreifen() -> void:
+	if bogen:
+		return # Bogenschuetzinnen schiessen (bogen.gd)
 	if not lebt() or spezial_zeit > 0.0 or ult_zeit > 0.0 or hieb_sturz > 0.0:
 		return
 	if unsichtbar_zeit > 0.0:
@@ -1472,23 +1703,26 @@ func heilen() -> bool:
 
 ## Ein Gegner trifft. Antwort: "geblockt", "getroffen" oder "nichts".
 ## hieb: Schwerthieb (laedt bei "getroffen" die X-Ladung der Angreiferin)
-func treffer(aus: Vector3, schaden := 10, schutzzeit := 1.0, hieb := false) -> String:
+## art: Pfeile der Bogenschuetzinnen: "pfeil" (Koerper), "kopf", "eis", "feuer" (X) und "gold" (Q, nicht blockbar).
+## punkt: wo der Pfeil eingeschlagen ist (Eis und Feuer breiten sich von dort aus)
+func treffer(aus: Vector3, schaden := 10, schutzzeit := 1.0, hieb := false, art_ := "", punkt := Vector3.INF) -> String:
 	if im_finisher:
 		return "nichts" # waehrend des Finishers trifft nichts mehr
 	if netz:
-		return _netz_treffer(aus, schaden, schutzzeit, hieb)
+		return _netz_treffer(aus, schaden, schutzzeit, hieb, art_, punkt)
 	if not lebt() or schutz > 0.0:
 		return "nichts"
 	# Jeder Schwerthieb zaehlt (doppelt pro Schwung verhindert schon die Angreiferin mit "getroffene").
 	# Faehigkeiten pruefen jeden Takt, die brauchen den kurzen Schutz nach einem Treffer.
-	if not hieb and treffer_schutz > 0.0:
+	# Pfeile pruefen nur einmal beim Einschlag: fuer sie gilt dieser Schutz nicht.
+	if not hieb and art_ == "" and treffer_schutz > 0.0:
 		return "nichts"
 	var zu := aus - global_position
 	zu.y = 0.0
 	zu = zu.normalized()
 	var vor := modell.global_basis.z
 	vor.y = 0.0
-	if blockt and block_kraft > 0.45 and vor.normalized().dot(zu) > 0.2:
+	if blockt and block_kraft > 0.45 and vor.normalized().dot(zu) > 0.2 and art_ != "gold":
 		block_pause = BLOCK_ABKLINGZEIT
 		blockt = false
 		treffer_schutz = 0.35
@@ -1512,9 +1746,11 @@ func treffer(aus: Vector3, schaden := 10, schutzzeit := 1.0, hieb := false) -> S
 	verletzt.emit()
 	_melde("getroffen", ["getroffen", aus, schutzzeit, leben > 0])
 	if leben <= 0:
-		_sterben(hieb) # Schwerthieb: Finisher (finisher.gd)
+		_sterben(hieb) # Schwerthieb: Finisher (finisher.gd); Pfeile und Faehigkeiten: kein Finisher
 	else:
 		_treffer_effekt(schutzzeit)
+		if (art_ == "eis" or art_ == "feuer") and zustand_fx:
+			zustand_fx.treffer(art_, punkt if punkt != Vector3.INF else global_position + Vector3.UP * 1.0)
 	return "getroffen"
 
 func _block_effekt(zu: Vector3) -> void:
@@ -1566,6 +1802,12 @@ func finisher_bereit() -> void:
 		q.k.queue_free()
 	stacheln.clear()
 	unsichtbar_zeit = 0.0
+	if dash_zeit > 0.0:
+		_dash_ende()
+	if bogen:
+		bogen.zuruecksetzen()
+	if zustand_fx:
+		zustand_fx.zuruecksetzen()
 	_netz_an.clear()
 	Engine.time_scale = 1.0
 
@@ -1623,7 +1865,15 @@ func neu_anfangen() -> void:
 		q.k.queue_free()
 	stacheln.clear()
 	faellt = false
+	dash_zeit = 0.0
+	dash_nr = 0
+	dash_fenster = 0.0
+	if bogen:
+		bogen.zuruecksetzen()
+	if zustand_fx:
+		zustand_fx.zuruecksetzen()
 	modell.rotation = Vector3.ZERO
+	modell.position = Vector3.ZERO
 	start(startpunkt)
 	_melde("neu", [startpunkt])
 
@@ -1631,7 +1881,7 @@ func neu_anfangen() -> void:
 func _fluegel_ton(delta: float) -> void:
 	if fluegel_knochen < 0:
 		fluegel_knochen = skelett.find_bone("wingR2")
-	var y := (skelett.get_bone_global_pose(fluegel_knochen) * Vector3(0, 0.35, 0)).y
+	var y := (skelett.get_bone_global_pose(fluegel_knochen) * Vector3(0, 0.35, 0)).y if fluegel_knochen >= 0 else 0.0
 	var v := (y - fluegel_y) / maxf(delta, 0.001)
 	fluegel_y = y
 	if v > 0.3:
@@ -1656,7 +1906,7 @@ func _schritt_ton(weg: float, laenge: float, db: float) -> void:
 func _fluegel(delta: float) -> void:
 	if netz:
 		pass # Zeiten kommen aus dem Netz
-	elif fliegt:
+	elif fliegt and dash_zeit <= 0.0: # der Dash kostet keine Flugzeit
 		flug_rest = maxf(0.0, flug_rest - delta)
 		if flug_rest <= 0.0:
 			fliegt = false
@@ -1741,6 +1991,8 @@ func _puppe_kampf(delta: float) -> Vector3:
 	var s = _puppe_gegnerin()
 	if s == null:
 		puppe_folge = 0
+		if bogen:
+			bogen.abbrechen()
 		return _puppe_weg(delta)
 	puppe_rennt = maxf(0.0, puppe_rennt - delta)
 	var d: Vector3 = s.global_position - global_position
@@ -1748,6 +2000,13 @@ func _puppe_kampf(delta: float) -> Vector3:
 	var weit := flach.length()
 	if weit > 0.05:
 		kamera_yaw = atan2(-d.x, -d.z) # sie schaut zur Spielerin (Hiebe, E und Schild zielen dorthin)
+	if bogen:
+		puppe_block = 0.0 # kein Schild
+		puppe_reaktion = -1.0
+		var w = _puppe_bogen(delta, s, d, flach, weit)
+		if w != null:
+			return w
+		# sonst (zu weit weg oder eine Mauer dazwischen): verfolgen wie die anderen
 	# Schild: auf jeden neuen Hieb oder eine E-Attacke in der Naehe antwortet sie nach kurzer Zeit, oft mit Block
 	var sa: float = s.angriff_zeit
 	var se: float = s.spezial_zeit
@@ -1787,7 +2046,7 @@ func _puppe_kampf(delta: float) -> Vector3:
 	if weit > 1.7 or absf(d.y) > 1.6 or (not boden and d.y > 0.4):
 		puppe_rennt = 0.3 if weit > 3.5 else 0.0
 		# E-Attacke aus mittlerer Entfernung (die Abklingzeit bremst sie wie die Spielerin)
-		if spezial_pause <= 0.0 and boden and weit > 3.0 and weit < 9.0 and absf(d.y) < 1.2 and randf() < delta * 0.7:
+		if bogen == null and spezial_pause <= 0.0 and boden and weit > 3.0 and weit < 9.0 and absf(d.y) < 1.2 and randf() < delta * 0.7:
 			besondere_attacke()
 			return Vector3.ZERO
 		var richtung := flach / maxf(weit, 0.001)
@@ -1832,6 +2091,48 @@ func _puppe_kampf(delta: float) -> Vector3:
 			puppe_pause = randf_range(0.8, 1.7)
 	return Vector3.ZERO
 
+## Uebungsgegner als Bogenschuetzin (PLAN_BOGEN.md 7): haelt 10 bis 20 m Abstand, spannt und schiesst mit etwas
+## Streuung (selten auf den Kopf), dasht weg, wenn man naeher als 4 m kommt, und nutzt X.
+## Antwort null: verfolgen wie die anderen (zu weit weg oder keine freie Sicht).
+var puppe_spannt := 0.0 # so lange spannt sie noch
+var puppe_kopf := false # zielt diesmal auf den Kopf
+var puppe_streu := Vector3.ZERO
+func _puppe_bogen(delta: float, s: Node3D, _d: Vector3, flach: Vector3, weit: float):
+	bogen.ziel_von_aussen = true
+	var auge := global_position + Vector3.UP * 1.45
+	var ziel_p: Vector3 = s.kopf_mitte() if puppe_kopf else s.global_position + Vector3.UP * 1.15
+	var flug := auge.distance_to(ziel_p) / 45.0
+	ziel_p += s.velocity * flug * 0.7 + Vector3.UP * (0.5 * BOGEN.PFEIL.SCHWERE * flug * flug) + puppe_streu
+	bogen.ziel = ziel_p
+	var frei := strahl(auge, ziel_p).is_empty()
+	if x_ladung >= X_LADUNG and bogen.x_pfeil == "":
+		x_faehigkeit()
+	if bogen.haelt:
+		puppe_spannt -= delta
+		if puppe_spannt <= 0.0:
+			if frei:
+				bogen.spannen(false)
+				puppe_pause = randf_range(0.25, 0.8)
+			elif puppe_spannt < -1.5:
+				bogen.abbrechen()
+	elif frei and weit < 40.0 and puppe_pause <= 0.0 and bogen.nachlegen <= 0.0 and dash_zeit <= 0.0:
+		bogen.spannen(true)
+		puppe_spannt = randf_range(0.35, 0.7)
+		puppe_kopf = randf() < 0.15
+		puppe_streu = Vector3(randf_range(-1.0, 1.0), randf_range(-0.8, 0.6), randf_range(-1.0, 1.0)) * 0.35 * clampf(weit / 15.0, 0.5, 1.6)
+	# Zu nah: wegdashen
+	if weit < 4.0 and boden and dash_rest() > 0 and randf() < delta * 5.0:
+		_dash_start(-flach.normalized().rotated(Vector3.UP, randf_range(-0.8, 0.8)))
+		return Vector3.ZERO
+	if not frei and not bogen.haelt:
+		return null
+	if weit > 20.0:
+		return null
+	if weit < 10.0:
+		puppe_rennt = 0.4 if weit < 6.0 else 0.0
+		return _puppe_schritt(-flach / maxf(weit, 0.001), 0.0)
+	return Vector3.ZERO
+
 ## Liegt in Richtung r in 1,5 bis 4 m fester Boden (kein Abgrund, nicht viel tiefer)? Dann lohnt ein Sprung.
 func _puppe_landeplatz(r: Vector3) -> bool:
 	for weit: float in [1.5, 2.5, 3.5, 4.0]:
@@ -1869,7 +2170,7 @@ func _taste(k: Key) -> float:
 
 # ---------------------------------------------------------------- Bewegung
 func _physics_process(delta: float) -> void:
-	FARBE.violett = violett
+	FARBE.fuer(self)
 	if im_finisher:
 		_blitz_takt(delta) # Bewegung und Animation macht finisher.gd
 		return
@@ -1920,8 +2221,23 @@ func _physics_process(delta: float) -> void:
 	_fluegel(delta)
 	_fluegel_ton(delta)
 	spezial_pause = maxf(0.0, spezial_pause - delta)
+	if bogen:
+		_dash_folge(delta)
+		bogen.takt(delta)
+	if zustand_fx and zustand_fx.eingefroren():
+		# Eispfeil: Bewegung und Animation stehen still, in der Luft haengt sie fest (zustand.gd)
+		velocity = Vector3.ZERO
+		blockt = false
+		block_kraft = 0.0
+		fliegt = false
+		_grenzen()
+		return
 	if ult_zeit > 0.0:
 		_ult_takt(delta)
+		_grenzen()
+		return
+	if dash_zeit > 0.0:
+		_dash_takt(delta)
 		_grenzen()
 		return
 	if hieb_sturz > 0.0 and lebt():
@@ -1939,7 +2255,7 @@ func _physics_process(delta: float) -> void:
 	var richtung := ein if puppe else ein.rotated(Vector3.UP, kamera_yaw)
 	var hoch := lebt() and ((steuerbar and Input.is_physical_key_pressed(KEY_SPACE)) or (puppe and puppe_hoch))
 	var will_blocken := puppe_block > 0.0 if puppe else (steuerbar and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED)
-	blockt = lebt() and will_blocken and power_zeit <= 0.0 and block_pause <= 0.0 and angriff_zeit <= 0.0
+	blockt = lebt() and will_blocken and power_zeit <= 0.0 and block_pause <= 0.0 and angriff_zeit <= 0.0 and bogen == null
 	block_kraft = move_toward(block_kraft, 1.0 if blockt else 0.0, delta * (9.0 if blockt else 6.0))
 	baum.set("parameters/block/blend_amount", smoothstep(0.0, 1.0, block_kraft))
 
@@ -1950,6 +2266,8 @@ func _physics_process(delta: float) -> void:
 		tempo = FLUG_SCHNELL if rennt else FLUG
 	if blockt:
 		tempo = minf(tempo, 2.6 if fliegt else GEHEN)
+	if bogen and bogen.bremst():
+		tempo = minf(tempo, 2.6 if fliegt else BOGEN_GEHEN) # spannen oder zielen: langsam
 	var ziel := richtung * tempo
 	var flach := Vector3(velocity.x, 0, velocity.z)
 	var schlaegt_zu: bool = angriff_zeit > hieb.schritt.x and angriff_zeit < hieb.schritt.y
@@ -1988,9 +2306,12 @@ func _physics_process(delta: float) -> void:
 		var steig := STEIGEN
 		if schlaegt_zu and zum_gegner != Vector3.ZERO:
 			steig = clampf(zum_gegner.y * 5.0, -4.0, 4.0)
+		var spannt: bool = bogen != null and bogen.spannt()
+		if spannt:
+			steig = -SCHWEBEN # Bogen im Flug: sie schwebt und sinkt langsam
 		velocity.y = move_toward(velocity.y, steig, (13.0 if velocity.y > 0.0 else 32.0) * delta)
 		velocity.y = minf(velocity.y, (float(KARTEN.k().decke) - global_position.y) * 3.0)
-		if not hoch:
+		if not hoch and not spannt:
 			# Losgelassen: sofort fallen
 			fliegt = false
 			faellt = true
@@ -2008,11 +2329,14 @@ func _physics_process(delta: float) -> void:
 	var dreh_tempo := 16.0 if zum_gegner != Vector3.ZERO else 12.0
 	if zum_gegner != Vector3.ZERO:
 		blick = zum_gegner
+	elif bogen and bogen.richtet():
+		blick = bogen.blick_richtung() # seitlich zum Ziel, die linke Schulter vorn
+		dreh_tempo = 18.0
 	elif blockt:
 		blick = Vector3(-sin(kamera_yaw), 0, -cos(kamera_yaw))
 	if Vector2(blick.x, blick.z).length() > 0.1 and lebt():
 		modell.rotation.y = lerp_angle(modell.rotation.y, atan2(blick.x, blick.z), 1.0 - exp(-dreh_tempo * delta))
-	var neig := clampf(flach.length() / FLUG_SCHNELL, 0.0, 1.0) * 0.38 if fliegt else 0.0
+	var neig := clampf(flach.length() / FLUG_SCHNELL, 0.0, 1.0) * 0.38 if fliegt and not (bogen and bogen.richtet()) else 0.0
 	modell.rotation.x = lerpf(modell.rotation.x, neig, 1.0 - exp(-6.0 * delta))
 
 	var vorher := global_position
@@ -2116,7 +2440,7 @@ func _versetzen(p: Vector3) -> void:
 ## Haare und Rock spueren nur einen Teil der Bewegung, sonst peitschen sie beim Springen
 func _traegheit_folgen(weg: Vector3, ganz: bool) -> void:
 	if traegheit:
-		traegheit.global_position += weg if ganz else weg * (Vector3(0.88, 0.95, 0.88) if spezial_zeit > 0.0 else Vector3(0.55, 0.86, 0.55))
+		traegheit.global_position += weg if ganz else weg * (Vector3(0.88, 0.95, 0.88) if spezial_zeit > 0.0 or dash_zeit > 0.0 else Vector3(0.55, 0.86, 0.55))
 	if traegheit_rock:
 		traegheit_rock.global_position += weg if ganz else weg * ROCK_FOLGEN
 
@@ -2138,7 +2462,7 @@ func _tarnung_zeichnen(delta: float) -> void:
 		spur.visible = tarn < 0.5
 
 func _process(delta: float) -> void:
-	FARBE.violett = violett
+	FARBE.fuer(self)
 	_tarnung_zeichnen(delta)
 	if halt_bis > 0 and Time.get_ticks_msec() >= halt_bis:
 		halt_bis = 0
@@ -2151,7 +2475,9 @@ func _process(delta: float) -> void:
 	var p := get_global_transform_interpolated().origin
 	kamera_y = lerpf(kamera_y, p.y, 1.0 - exp(-(16.0 if fliegt else 11.0) * delta))
 	# Beim Sturz in den Abgrund bleibt die Kamera oben und schaut hinterher
-	schulter = lerpf(schulter, 0.0, 1.0 - exp(-4.0 * delta))
+	# Bogen: Rechtsklick = zielen, Kamera rueckt ueber die rechte Schulter und naeher heran
+	var zielt: bool = bogen != null and bogen.zielt and lebt() and ult_zeit <= 0.0
+	schulter = lerpf(schulter, 0.55 if zielt else 0.0, 1.0 - exp(-(10.0 if zielt else 4.0) * delta))
 	var weit_weg: bool = ult_zeit > 0.25 and ult_zeit < 5.0 and ult_effekt.mitte.distance_to(ult_effekt.sie) > 3.0
 	ult_hub = lerpf(ult_hub, 1.3 if weit_weg else 0.0, 1.0 - exp(-2.5 * delta))
 	if not abgestuerzt:
@@ -2170,9 +2496,15 @@ func _process(delta: float) -> void:
 	var in_ult := ult_zeit > 0.25 and ult_zeit < 5.4
 	# Bei der Verwandlung und beim Anlegen der Ruestung geht sie nah heran
 	var nah := (ult_zeit > 0.7 and ult_zeit < 1.9) or ult_zeit > 4.55
-	arm.spring_length = lerpf(arm.spring_length, zoom + ((-0.5 if nah else 2.8) if in_ult else (0.9 if fliegt else 0.0)), 1.0 - exp(-(3.0 if ult_zeit > 0.0 else 5.0) * delta))
+	var laenge := zoom + ((-0.5 if nah else 2.8) if in_ult else (0.9 if fliegt else 0.0))
+	if zielt:
+		laenge = maxf(1.5, laenge - 1.4)
+	arm.spring_length = lerpf(arm.spring_length, laenge, 1.0 - exp(-(3.0 if ult_zeit > 0.0 else (9.0 if zielt else 5.0)) * delta))
 	var im_stoss := spezial_zeit > SPEZIAL.STOSS and spezial_zeit < SPEZIAL.STOSS_ENDE
-	kamera.fov = lerpf(kamera.fov, 84.0 if im_stoss else (56.0 if nah else 76.0) if in_ult else (58.0 if spezial_zeit > 0.25 and spezial_zeit < SPEZIAL.STOSS else 65.0), 1.0 - exp(-(16.0 if im_stoss else 7.0) * delta))
+	var fov_soll: float = 84.0 if im_stoss else (56.0 if nah else 76.0) if in_ult else (58.0 if spezial_zeit > 0.25 and spezial_zeit < SPEZIAL.STOSS else 65.0)
+	if zielt:
+		fov_soll = 48.0 # engerer Blick
+	kamera.fov = lerpf(kamera.fov, fov_soll, 1.0 - exp(-(16.0 if im_stoss else (10.0 if zielt else 7.0)) * delta))
 	# Steht die Kamera wegen einer Wand zu nah, wird die Figur kurz ausgeblendet
 	modell.visible = arm.get_hit_length() > 0.75 or im_finisher
 	_spur_zeichnen(delta)
@@ -2187,10 +2519,10 @@ func gegner_liste() -> Array:
 	return get_tree().get_nodes_in_group("gegner")
 
 ## Schaden austeilen (alle Angriffe laufen hier durch). Die Netz-Gegnerin teilt nie selbst aus.
-func schlag(g: Node, aus: Vector3, schaden: int, schutzzeit: float, hieb := false) -> String:
+func schlag(g: Node, aus: Vector3, schaden: int, schutzzeit: float, hieb := false, art_ := "", punkt := Vector3.INF) -> String:
 	if netz:
 		return "nichts"
-	return g.treffer(aus, schaden, schutzzeit, hieb)
+	return g.treffer(aus, schaden, schutzzeit, hieb, art_, punkt)
 
 ## Aktion der eigenen Figur an die andere Seite melden (nur im Online-Duell)
 func _melde(n: String, werte := []) -> void:
@@ -2200,12 +2532,14 @@ func _melde(n: String, werte := []) -> void:
 ## Die Netz-Gegnerin wird getroffen: Treffer an die andere Seite schicken, dort entscheidet ihre echte Figur
 ## (Block, Schutz) und zieht die Leben ab. Die Antwort hier ist nur geschaetzt; bei Schwerthieben kommt die
 ## X-Ladung erst mit der echten Antwort (sync.gd), darum dort "gesendet".
-func _netz_treffer(aus: Vector3, schaden: int, schutzzeit: float, hieb: bool) -> String:
+func _netz_treffer(aus: Vector3, schaden: int, schutzzeit: float, hieb: bool, art_ := "", punkt := Vector3.INF) -> String:
 	if not lebt() or sync == null:
 		return "nichts"
-	sync.treffer_senden(aus, schaden, schutzzeit, hieb)
+	sync.treffer_senden(aus, schaden, schutzzeit, hieb, art_, punkt)
 	if hieb:
 		return "gesendet"
+	if art_ == "gold":
+		return "getroffen"
 	var zu := aus - global_position
 	zu.y = 0.0
 	var vor := modell.global_basis.z
@@ -2264,8 +2598,10 @@ func _netz_takt(delta: float) -> void:
 	elif _netz_an.get("e", false):
 		_netz_an.e = false
 		_spezial_ende()
-	hand_neu.visible = s.hand
-	hand_alt.visible = not hand_neu.visible
+	if hand_neu:
+		hand_neu.visible = s.hand
+	if hand_alt:
+		hand_alt.visible = not s.hand
 	# --- Q
 	var q: float = s.q
 	if q > 0.0:
@@ -2275,6 +2611,20 @@ func _netz_takt(delta: float) -> void:
 		_netz_an.q = false
 		_ult_ende()
 	modell.position.y = s.hub
+	# --- Dash und Bogen der Bogenschuetzinnen
+	if dash_zeit > 0.0:
+		dash_zeit += delta
+		_dash_haltung(clampf(dash_zeit / DASH_DAUER, 0.0, 1.0))
+		dash_bild -= delta
+		if dash_bild <= 0.0 and bogen and dash_zeit < DASH_DAUER * 0.9:
+			dash_bild = 0.055
+			bogen.nachbild()
+		if dash_zeit >= DASH_DAUER:
+			dash_zeit = 0.0
+			modell.position = Vector3.ZERO
+	if bogen:
+		bogen.netz_zustand(bool(s.get("spannt", false)), bool(s.get("zielt", false)), float(s.get("spann", 0.0)), s.get("ziel", Vector3.ZERO))
+		bogen.takt(delta)
 	# --- X: Power-up der Ritterin (Lichtstaebe fliegen auch hier, nur zum Ansehen)
 	var pz: float = s.power
 	if pz > 0.0:
@@ -2338,7 +2688,7 @@ func _netz_takt(delta: float) -> void:
 
 ## Netz-Gegnerin: Aktion der echten Figur nachspielen (sync.gd ruft das zum passenden Zeitpunkt auf)
 func netz_ereignis(n: String, werte: Array) -> void:
-	FARBE.violett = violett
+	FARBE.fuer(self)
 	match n:
 		"hieb":
 			hieb_nr = clampi(int(werte[0]), 1, 3)
@@ -2388,7 +2738,9 @@ func netz_ereignis(n: String, werte: Array) -> void:
 		"q_mitte":
 			ult_effekt.mitte_festlegen(werte[0])
 		"x":
-			if FIGUREN[art].get("x", "") == "power":
+			if bogen:
+				bogen.x_laden(String(FIGUREN[art].get("x", "eis")))
+			elif FIGUREN[art].get("x", "") == "power":
 				stachel_takt = 0.35
 				power_effekt.an()
 				_ton("e_laden", -4.0, 1.3, 0.0)
@@ -2396,6 +2748,19 @@ func netz_ereignis(n: String, werte: Array) -> void:
 				_tarn_effekt()
 		"tarn_ende":
 			_tarn_ende_effekt()
+		"schuss":
+			if bogen:
+				bogen.netz_schuss(werte[0], werte[1], String(werte[2]))
+		"dash":
+			dash_richtung = werte[0]
+			dash_art = String(werte[1])
+			dash_yaw = modell.rotation.y
+			if dash_art == "vor":
+				dash_yaw = atan2(dash_richtung.x, dash_richtung.z)
+			dash_zeit = 0.0001
+			dash_bild = 0.0
+			_ton("schwung", -5.0, 1.4, 0.06)
+			_ton("fluegel", -12.0, 1.6, 0.06)
 		"getroffen":
 			var aus: Vector3 = werte[1]
 			var zu := aus - global_position

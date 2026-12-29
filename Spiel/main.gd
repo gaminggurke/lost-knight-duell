@@ -62,6 +62,7 @@ func _spiel() -> void:
 	menue.spielen.connect(_los)
 	menue.hauptmenue.connect(_hauptmenue)
 	menue.figur_wechseln.connect(_figur_wechseln)
+	menue.gegner_wechseln.connect(_gegner_wechseln)
 	menue.karte_wechseln.connect(karte_waehlen)
 	ResourceLoader.load_threaded_request(SPIELERIN.FIGUREN.daemon.modell) # im Hintergrund vorladen
 	menue_kamera = Camera3D.new()
@@ -288,12 +289,18 @@ func _hauptmenue() -> void:
 	$Spielerin.modell.rotation.y = 0.35
 	menue_kamera.make_current()
 
-## Andere Kaempferin auswaehlen: die Figur wird komplett neu aufgebaut
-func _figur_wechseln() -> void:
-	SPIELERIN.figur = "daemon" if SPIELERIN.figur == "ritterin" else "ritterin"
+## Andere Kaempferin auswaehlen (ziel leer: die naechste der vier): die Figur wird komplett neu aufgebaut
+func _figur_wechseln(ziel := "") -> void:
+	SPIELERIN.figur = ziel if SPIELERIN.FIGUREN.has(ziel) else SPIELERIN.naechste_figur(SPIELERIN.figur)
 	_figur_bauen()
 	_hauptmenue()
 	menue.start_zeigen(1)
+
+## Training: Figur des Uebungsgegners weiterschalten (alle vier)
+func _gegner_wechseln() -> void:
+	var jetzt: String = SPIELERIN.gegner_figur if SPIELERIN.gegner_figur != "" else SPIELERIN.standard_gegner(SPIELERIN.figur)
+	SPIELERIN.gegner_figur = SPIELERIN.naechste_figur(jetzt)
+	menue.start_zeigen(2)
 
 ## Figur nach SPIELERIN.figur neu aufbauen
 func _figur_bauen() -> void:
@@ -321,9 +328,20 @@ func _los() -> void:
 	$Spielerin.kamera_pitch = -0.15
 	$Spielerin.kamera.make_current()
 	_puppe_neu()
+	orbs.zuruecksetzen() # erst jetzt stehen beide Figuren fest: Orbs in ihren zwei Farben
 	# Training: Orbs sammeln laedt die Ult, die andere Kaempferin laeuft als Uebungsgegner herum
-	var gold: bool = $Spielerin.orb_farbe() == "gold"
-	hud.melden("Training", "Sammle 5 %s Orbs für die Ult. %s Orbs verletzen dich. Der Übungsgegner greift an, nutzt E und blockt." % (["goldene", "Violette"] if gold else ["violette", "Goldene"]))
+	var namen: Dictionary = preload("res://orbs.gd").NAMEN
+	var eigen: String = $Spielerin.orb_farbe()
+	var fremd: String = puppe.orb_farbe()
+	var t := ""
+	if $Spielerin.bogen:
+		t = "Schieß 5 %s Orbs ab für die Ult. Rechtsklick zielt, E weicht aus." % namen[eigen][0]
+	else:
+		t = "Sammle 5 %s Orbs für die Ult." % namen[eigen][0]
+		if fremd != eigen:
+			t += " %s Orbs verletzen dich." % namen[fremd][1]
+	t += " Der Übungsgegner schießt und weicht aus." if puppe.bogen else " Der Übungsgegner greift an, nutzt E und blockt."
+	hud.melden("Training", t)
 	if erster_start:
 		erster_start = false
 		_hinweis()
@@ -334,7 +352,7 @@ func _puppe_neu() -> void:
 	puppe = CharacterBody3D.new()
 	puppe.set_script(SPIELERIN)
 	puppe.name = "Puppe"
-	puppe.art = "ritterin" if SPIELERIN.figur == "daemon" else "daemon"
+	puppe.art = SPIELERIN.gegner_figur if SPIELERIN.FIGUREN.has(SPIELERIN.gegner_figur) else SPIELERIN.standard_gegner(SPIELERIN.figur)
 	puppe.puppe = true
 	add_child(puppe)
 	puppe.start(_puppe_platz())
@@ -394,7 +412,7 @@ func duell_beginnen(meine: String, gegner: String, karte_name := "") -> void:
 		if $Spielerin.art != meine:
 			_figur_bauen()
 	if not SPIELERIN.FIGUREN.has(gegner):
-		gegner = "ritterin" if SPIELERIN.figur == "daemon" else "daemon"
+		gegner = SPIELERIN.standard_gegner(SPIELERIN.figur)
 	_puppe_weg()
 	_zuruecksetzen()
 	online = true

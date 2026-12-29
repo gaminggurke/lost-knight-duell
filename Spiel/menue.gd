@@ -3,7 +3,8 @@ extends CanvasLayer
 
 signal spielen      # neues Spiel
 signal hauptmenue
-signal figur_wechseln
+signal figur_wechseln(ziel: String) # "" = naechste Figur
+signal gegner_wechseln # Training: Figur des Uebungsgegners weiterschalten
 signal karte_wechseln(name: String)
 
 enum {START, SPIEL, PAUSE, ENDE}
@@ -73,7 +74,7 @@ void fragment() {
 	spalte.add_child(knoepfe)
 	hilfe = _label(20, Color(0.9, 0.9, 0.92))
 	hilfe.add_theme_font_override("font", ThemeDB.fallback_font)
-	hilfe.text = "W A S D\tLaufen\nShift\tSchneller\nLeertaste\tSpringen, halten zum Fliegen\nLinksklick\tAngreifen, in der Luft: Sturzhieb\nE\tBesondere Attacke\nQ\tUlt\nRechtsklick halten\tMit dem Schild blocken\nMausrad\tZoom\nEsc\tPause\nF11\tVollbild\n\nDeine Flügel tragen dich 10 Sekunden lang.\nDann brauchen sie 10 Sekunden Ruhe.\nWer in den Abgrund stürzt, verliert die Runde."
+	hilfe.text = HILFE_SCHWERT
 	hilfe.tab_stops = PackedFloat32Array([220.0])
 	_regler_bauen()
 	online = VBoxContainer.new()
@@ -259,6 +260,7 @@ func start_zeigen(knopf := 0) -> void:
 	get_tree().paused = false
 	_zeigen("Lost Knight", 110, "Duell – zwei Kämpfer, fünf Runden", [
 		["Training", _los], ["Figur: " + SPIELERIN.FIGUREN[SPIELERIN.figur].name, figur_wechseln.emit],
+		["Gegner: " + SPIELERIN.FIGUREN[SPIELERIN.gegner_figur if SPIELERIN.gegner_figur != "" else SPIELERIN.standard_gegner(SPIELERIN.figur)].name, gegner_wechseln.emit],
 		[_karten_text(), func(): karte_wechseln.emit(KARTEN.naechste(_karte_ziel()))],
 		["Online-Duell", online_zeigen], ["Steuerung", _hilfe_zeigen], ["Einstellungen", _einstellungen_zeigen], ["Beenden", _beenden]])
 	_startseite = true
@@ -279,7 +281,7 @@ func _karten_text() -> String:
 ## main.gd meldet: die neue Karte ist da (oder das Laden ist fehlgeschlagen)
 func karte_gewechselt() -> void:
 	if _startseite and zustand == START and visible:
-		start_zeigen(2)
+		start_zeigen(3)
 	elif seite == "lobby":
 		_lobby_auffrischen()
 
@@ -351,9 +353,13 @@ func _ende_auffrischen() -> void:
 	zusatz.text = z
 	zusatz.visible = z != ""
 
+const HILFE_SCHWERT := "W A S D\tLaufen\nShift\tSchneller\nLeertaste\tSpringen, halten zum Fliegen\nLinksklick\tAngreifen, in der Luft: Sturzhieb\nE\tBesondere Attacke\nQ\tUlt\nRechtsklick halten\tMit dem Schild blocken\nMausrad\tZoom\nEsc\tPause\nF11\tVollbild\n\nDeine Flügel tragen dich 10 Sekunden lang.\nDann brauchen sie 10 Sekunden Ruhe.\nWer in den Abgrund stürzt, verliert die Runde."
+const HILFE_BOGEN := "W A S D\tLaufen\nShift\tSchneller\nLeertaste\tSpringen, halten zum Fliegen\nLinksklick halten\tBogen spannen, loslassen: Schuss\nRechtsklick halten\tGenau zielen\nE\tDash (bis zu dreimal hintereinander)\nQ\tUlt\nX\tEis- bzw. Feuerpfeil\nMausrad\tZoom\nEsc\tPause\nF11\tVollbild\n\nDein Gewand trägt dich 10 Sekunden lang.\nDann braucht es 10 Sekunden Ruhe.\nKopftreffer zählen mehr. Orbs deiner Farbe schießt du ab.\nWer in den Abgrund stürzt, verliert die Runde."
+
 func _hilfe_zeigen() -> void:
 	var vorher := zustand
 	_zeigen("Steuerung", 64, "", [["Zurück", start_zeigen if vorher == START else pause_zeigen]])
+	hilfe.text = HILFE_BOGEN if SPIELERIN.FIGUREN[SPIELERIN.figur].get("waffe", "") == "bogen" else HILFE_SCHWERT
 	hilfe.visible = true
 	spalte.move_child(hilfe, knoepfe.get_index())
 
@@ -653,7 +659,7 @@ func _figur_waehlen(f: String) -> void:
 	netz.figur_waehlen(f)
 	if SPIELERIN.figur != f:
 		# Figur im Hintergrund mitwechseln (main.gd baut sie neu und zeigt das Startmenue), dann zurueck in die Lobby
-		figur_wechseln.emit()
+		figur_wechseln.emit(f)
 		lobby_zeigen()
 	else:
 		_lobby_auffrischen()
@@ -737,7 +743,7 @@ func _zur_lobby() -> void:
 func _seite_zurueck() -> void:
 	match seite:
 		"online":
-			start_zeigen(3)
+			start_zeigen(4)
 		"direkt":
 			online_zeigen()
 		"lobby":

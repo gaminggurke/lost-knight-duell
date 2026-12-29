@@ -17,10 +17,11 @@ const FINISHER_DAUER: float = preload("res://finisher.gd").DAUER # so viel spaet
 const SENDE_TAKT := 2 # bei 120 Physik-Takten pro Sekunde: jeder zweite = 60 Pakete pro Sekunde
 # Zwei feste Startpunkte je Karte (karten.gd), weit auseinander, sie schauen sich an (Hoehe per Strahl)
 const KARTEN := preload("res://karten.gd") # Startpunkte je Karte: KARTEN.k().startpunkte
-# Zustand als PackedFloat32Array (104 Byte): Stellen im Paket
+# Zustand als PackedFloat32Array (120 Byte): Stellen im Paket. Bogen: Spannung und Zielpunkt (Arme der Kopie)
 enum {Z_T, Z_X, Z_Y, Z_Z, Z_VX, Z_VY, Z_VZ, Z_DREH, Z_NEIG, Z_HUB, Z_FLAGS, Z_LAGE, Z_BLOCK, Z_LEBEN,
-	Z_FLUG_RUHE, Z_FLUG_REST, Z_E, Z_Q, Z_HIEB, Z_HIEB_NR, Z_HSTURZ, Z_POWER, Z_TARN, Z_FUESSE, Z_ULT_LADUNG, Z_X_LADUNG, Z_ANZAHL}
-enum {F_BODEN = 1, F_FLIEGT = 2, F_BLOCKT = 4, F_STURZ = 8, F_HAND = 16, F_AB = 32}
+	Z_FLUG_RUHE, Z_FLUG_REST, Z_E, Z_Q, Z_HIEB, Z_HIEB_NR, Z_HSTURZ, Z_POWER, Z_TARN, Z_FUESSE, Z_ULT_LADUNG, Z_X_LADUNG,
+	Z_SPANN, Z_ZIEL_X, Z_ZIEL_Y, Z_ZIEL_Z, Z_ANZAHL}
+enum {F_BODEN = 1, F_FLIEGT = 2, F_BLOCKT = 4, F_STURZ = 8, F_HAND = 16, F_AB = 32, F_SPANNT = 64, F_ZIELT = 128}
 
 var aktiv := false
 var main: Node3D
@@ -171,8 +172,16 @@ func _packen(s: Node) -> PackedFloat32Array:
 	if s.fliegt: f |= F_FLIEGT
 	if s.blockt: f |= F_BLOCKT
 	if s.sturz: f |= F_STURZ
-	if s.hand_neu.visible: f |= F_HAND
+	if s.hand_neu and s.hand_neu.visible: f |= F_HAND
 	if s.abgestuerzt: f |= F_AB
+	var bg: Node = s.bogen
+	if bg:
+		if bg.spannt(): f |= F_SPANNT
+		if bg.zielt: f |= F_ZIELT
+		z[Z_SPANN] = bg.spann
+		z[Z_ZIEL_X] = bg.ziel.x
+		z[Z_ZIEL_Y] = bg.ziel.y
+		z[Z_ZIEL_Z] = bg.ziel.z
 	z[Z_FLAGS] = f
 	z[Z_LAGE] = maxi(0, s.LAGEN.find(s.zustand))
 	z[Z_BLOCK] = s.block_kraft
@@ -287,6 +296,10 @@ func abtasten() -> Dictionary:
 	s.fuesse = lerpf(a[Z_FUESSE], b[Z_FUESSE], k)
 	s.ult_ladung = int(n[Z_ULT_LADUNG])
 	s.x_ladung = int(n[Z_X_LADUNG])
+	s.spannt = f & F_SPANNT != 0
+	s.zielt = f & F_ZIELT != 0
+	s.spann = lerpf(a[Z_SPANN], b[Z_SPANN], k)
+	s.ziel = Vector3(a[Z_ZIEL_X], a[Z_ZIEL_Y], a[Z_ZIEL_Z]).lerp(Vector3(b[Z_ZIEL_X], b[Z_ZIEL_Y], b[Z_ZIEL_Z]), k)
 	return s
 
 ## Ablaufzeit, die hochzaehlt (E, Q, Hieb, Sturzhieb): mischen, solange sie gleichmaessig weiterlaeuft.
@@ -332,23 +345,25 @@ func _ereignis(t: float, n: String, werte: Array) -> void:
 	_ereignisse.append([t, n, werte])
 
 # ---------------------------------------------------------------- Treffer
-## Die eigene Figur hat die Gegnerkopie getroffen: an die andere Seite schicken
-func treffer_senden(aus: Vector3, schaden: int, schutzzeit: float, hieb: bool) -> void:
+## Die eigene Figur hat die Gegnerkopie getroffen: an die andere Seite schicken.
+## art/punkt: Pfeile der Bogenschuetzinnen (spielerin.gd treffer), sonst leer
+func treffer_senden(aus: Vector3, schaden: int, schutzzeit: float, hieb: bool, art := "", punkt := Vector3.INF) -> void:
 	if not _verbunden() or not runde_laeuft:
 		return
 	_treffer_nr += 1
-	_treffer_an.rpc_id(gegner_id, _treffer_nr, aus, schaden, schutzzeit, hieb)
+	_treffer_an.rpc_id(gegner_id, _treffer_nr, aus, schaden, schutzzeit, hieb, art, punkt)
 
 @rpc("any_peer", "call_remote", "reliable")
-func _treffer_an(nr: int, aus: Vector3, schaden: int, schutzzeit: float, hieb: bool) -> void:
+func _treffer_an(nr: int, aus: Vector3, schaden: int, schutzzeit: float, hieb: bool, art: String, punkt: Vector3) -> void:
 	var s := _spielerin()
 	var r := "nichts"
 	if aktiv and runde_laeuft and s:
-		r = s.treffer(aus, schaden, schutzzeit, hieb)
-	_treffer_antwort.rpc_id(multiplayer.get_remote_sender_id(), nr, r, hieb)
+		r = s.treffer(aus, schaden, schutzzeit, hieb, art, punkt)
+	# Pfeile laden X mit ihrem Schaden (Schwerthiebe mit HIEB_SCHADEN), erst mit dieser Antwort
+	_treffer_antwort.rpc_id(multiplayer.get_remote_sender_id(), nr, r, hieb, schaden if art != "" else 0)
 
 @rpc("any_peer", "call_remote", "reliable")
-func _treffer_antwort(_nr: int, r: String, hieb: bool) -> void:
+func _treffer_antwort(_nr: int, r: String, hieb: bool, pfeil_schaden: int) -> void:
 	var s := _spielerin()
 	if not aktiv or r != "getroffen":
 		return
@@ -356,6 +371,8 @@ func _treffer_antwort(_nr: int, r: String, hieb: bool) -> void:
 		gegnerin.treffer_bestaetigt()
 	if s and hieb:
 		s._x_laden(s.HIEB_SCHADEN)
+	elif s and pfeil_schaden > 0 and s.get("bogen") != null:
+		s._x_laden(pfeil_schaden)
 
 # ---------------------------------------------------------------- Orbs (Host entscheidet)
 func orb_neu(id: int, farbe: String, p: Vector3) -> void:

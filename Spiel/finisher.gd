@@ -100,9 +100,9 @@ func starten(o: Node) -> bool:
 	_opfer_ziel = h.position
 	_sieg_von = s.global_position
 	_sieg_ziel = _platz(o, s)
-	FARBE.violett = s.violett
+	FARBE.fuer(s)
 	_gold = FARBE.c(Color(1.0, 0.72, 0.30))
-	FARBE.violett = o.violett
+	FARBE.fuer(o)
 	if not akten.has(o.get_instance_id()):
 		akten[o.get_instance_id()] = {"figur": o, "teile": [], "umgezogen": false}
 	o._einmal("hit")
@@ -365,7 +365,7 @@ func _aufreissen(nr: int, erzwingen: bool) -> void:
 	var akte: Dictionary = akten[o.get_instance_id()]
 	var lage := _lage_jetzt(o)
 	_lage = lage
-	FARBE.violett = o.violett
+	FARBE.fuer(o)
 	if u and u.verwandlung:
 		if nr == 1:
 			# Huelle bekommt den Schnitt-Shader: oben weg, unten bleibt bis zum zweiten Hieb
@@ -466,7 +466,7 @@ func _quellen_takt() -> void:
 ## Die Finisher-Shader einmal unsichtbar zeichnen (winziges Dreieck vor der Kamera, alles verworfen), damit sie beim
 ## ersten Finisher nicht erst im Moment des Treffers uebersetzt werden (das dauerte beim ersten Mal mehrere Sekunden)
 func _vorwaermen(c: Node) -> void:
-	var key := "v" if c.violett else "g"
+	var key: String = (String(c.farb_ton) if c.farb_ton != "" else ("v" if c.violett else "g"))
 	var cam := get_viewport().get_camera_3d()
 	if _gewaermt.has(key) or cam == null or c.ult_effekt.ruestung == null:
 		return
@@ -475,7 +475,7 @@ func _vorwaermen(c: Node) -> void:
 	if fl.is_empty() or not _quellen.has(x.mesh.get_instance_id()):
 		return
 	_gewaermt[key] = true
-	FARBE.violett = c.violett
+	FARBE.fuer(c)
 	var q: Array = _quellen[x.mesh.get_instance_id()][fl[0]]
 	var arr := []
 	arr.resize(Mesh.ARRAY_MAX)
@@ -590,7 +590,7 @@ func _vorbereiten() -> void:
 ## Ein Schritt (jetzt = alles Uebrige sofort, falls der Hieb vor der Vorbereitung trifft)
 func _vorb_schritt(jetzt: bool) -> void:
 	var v := _vorb
-	FARBE.violett = opfer.violett
+	FARBE.fuer(opfer)
 	if v.aufgabe >= 0:
 		if not (jetzt or WorkerThreadPool.is_task_completed(v.aufgabe)):
 			return
@@ -960,7 +960,7 @@ func _schild_faellt(o: Node, sch: Node3D, akte: Dictionary) -> void:
 ## Funken entlang der Schnittlinie, Klang, Lichtblitz
 func _schnitt_effekt(o: Node, l: Dictionary, nr: int) -> void:
 	var w := get_parent()
-	FARBE.violett = siegerin.violett
+	FARBE.fuer(siegerin)
 	var weiss := FARBE.c(Color(1.0, 0.92, 0.70))
 	var n: Vector3 = l.schnitt
 	var vorn: Vector3 = l.vorn
@@ -990,7 +990,7 @@ func _schnitt_effekt(o: Node, l: Dictionary, nr: int) -> void:
 	o.wucht = 1.2
 	if is_instance_valid(siegerin):
 		siegerin.wucht = maxf(siegerin.wucht, 1.0)
-	FARBE.violett = o.violett
+	FARBE.fuer(o)
 
 func _exit_tree() -> void:
 	for id in _aufgaben:
@@ -1000,7 +1000,7 @@ func _exit_tree() -> void:
 # ---------------------------------------------------------------- Shader
 ## Ruestungs-Shader der Ult plus Schnitt (live: oben weg) bzw. Stueck (teil: nur der eigene Bereich, beidseitig)
 func _shader(teil: bool) -> Shader:
-	var key := ("teil" if teil else "live") + ("_v" if FARBE.violett else "")
+	var key := ("teil" if teil else "live") + FARBE.schluessel()
 	if _shader_lager.has(key):
 		return _shader_lager[key]
 	var c: String = ULT.RUESTUNG

@@ -550,7 +550,8 @@ func stopp() -> void:
 			x.set_surface_override_material(i, null)
 		x.visible = true
 	if verwandlung:
-		schild.visible = true
+		if schild:
+			schild.visible = true
 		koerper.visible = false
 		rest.visible = false
 	for x in [spirale, saeule, kreis, himmel, wand, reif, finale, blitze, licht, kranz, wirbel, rand_saeulen]:
@@ -565,7 +566,8 @@ func _bersten() -> void:
 	for x in huelle:
 		x.visible = false
 	if verwandlung:
-		schild.visible = false
+		if schild:
+			schild.visible = false
 		koerper.visible = true
 		rest.visible = true
 	var w := spielerin.get_parent()
@@ -1067,7 +1069,7 @@ func mitte_festlegen(p: Vector3) -> void:
 
 func _process(delta: float) -> void:
 	if spielerin:
-		FARBE.violett = spielerin.violett
+		FARBE.fuer(spielerin)
 	_stecken_takt(delta)
 	if not laeuft:
 		return
@@ -1193,7 +1195,7 @@ func _process(delta: float) -> void:
 		reif.material_override.set_shader_parameter("kraft", 0.55 * smoothstep(-0.1, 0.1, s) * (1.0 - smoothstep(1.75, 2.05, s)))
 		if randf() < delta * 40.0:
 			EFFEKTE.funken(spielerin.get_parent(), reif.global_position, Vector3.UP, GOLD, 5, 4.0, 85.0)
-		if not schild.visible and s > 1.15:
+		if schild and not schild.visible and s > 1.15:
 			schild.visible = true
 			_stern(schild.global_transform * schild.get_aabb().get_center() if schild is VisualInstance3D else reif.global_position, 1.6, 0.25)
 	elif verwandlung and t >= RUECK_ENDE and alt < RUECK_ENDE:

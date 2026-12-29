@@ -119,10 +119,58 @@ func _malen() -> void:
 		_x_feld(Vector2(x + 336, y))
 	_fluegel_feld(Vector2(x, y))
 	x += 84.0
-	var schild: float = spielerin.block_pause / spielerin.BLOCK_ABKLINGZEIT
-	_feld(Vector2(x, y), "Rechtsklick", "Schild", schild, spielerin.blockt)
+	if spielerin.bogen:
+		_ziel_feld(Vector2(x, y))
+	else:
+		var schild: float = spielerin.block_pause / spielerin.BLOCK_ABKLINGZEIT
+		_feld(Vector2(x, y), "Rechtsklick", "Schild", schild, spielerin.blockt)
 	_spezial_feld(Vector2(x + 84, y))
 	_ult_feld(Vector2(x + 168, y))
+	if spielerin.bogen and spielerin.lebt() and not spielerin.im_finisher:
+		_fadenkreuz(b)
+
+## Bogenschuetzinnen: Fadenkreuz in der Bildmitte. Beim Spannen ruecken die Striche zusammen und ein Ring fuellt sich.
+## Trefferzeichen: weiss bei einem Koerpertreffer, golden bei einem Kopftreffer.
+func _fadenkreuz(b: Vector2) -> void:
+	var bg: Node = spielerin.bogen
+	var m := (b * 0.5).round()
+	var k: float = bg.spann
+	var f := Color(1, 1, 1, 0.85)
+	if bg.x_pfeil == "eis":
+		f = Color(0.62, 0.90, 1.0, 0.95)
+	elif bg.x_pfeil == "feuer":
+		f = Color(1.0, 0.58, 0.25, 0.95)
+	var r := lerpf(15.0, 6.0, k) * (0.8 if bg.zielt else 1.0)
+	for d: Vector2 in [Vector2.RIGHT, Vector2.LEFT, Vector2.UP, Vector2.DOWN]:
+		flaeche.draw_line(m + d * r, m + d * (r + 7.0), Color(0, 0, 0, 0.45), 3.5)
+		flaeche.draw_line(m + d * r, m + d * (r + 7.0), f, 1.6)
+	flaeche.draw_circle(m, 2.2, Color(0, 0, 0, 0.45))
+	flaeche.draw_circle(m, 1.4, f)
+	if k > 0.0:
+		flaeche.draw_arc(m, r + 11.0, -PI * 0.5, -PI * 0.5 + TAU * k, 40, Color(f, 0.30 + 0.55 * k), 2.0 if k < 1.0 else 2.8, true)
+	var seit: float = Time.get_ticks_msec() * 0.001 - bg.treffer_zeit
+	if seit < 0.35:
+		var a := 1.0 - seit / 0.35
+		var tf := Color(1.0, 0.80, 0.28, a) if bg.treffer_kopf else Color(1, 1, 1, a)
+		var g := 8.0 + 6.0 * (1.0 - a)
+		for d: Vector2 in [Vector2(1, 1), Vector2(-1, 1), Vector2(1, -1), Vector2(-1, -1)]:
+			flaeche.draw_line(m + d * g, m + d * (g + 9.0), Color(0, 0, 0, a * 0.5), 4.5)
+			flaeche.draw_line(m + d * g, m + d * (g + 9.0), tf, 2.6 if bg.treffer_kopf else 1.8)
+
+## Bogenschuetzinnen: Rechtsklick = zielen (Zielfernrohr-Symbol, hell solange sie zielt)
+func _ziel_feld(p: Vector2) -> void:
+	var r := Rect2(p, Vector2(68, 60))
+	flaeche.draw_rect(r, Color(0.05, 0.06, 0.08, 0.62))
+	if spielerin.bogen.zielt:
+		flaeche.draw_rect(r, Color(0.95, 0.78, 0.35, 0.35))
+	var m := p + Vector2(34, 29)
+	var f := Color(0.93, 0.90, 0.82)
+	flaeche.draw_arc(m, 15.0, 0.0, TAU, 32, f, 2.5, true)
+	flaeche.draw_arc(m, 5.0, 0.0, TAU, 16, f, 2.0, true)
+	for d: Vector2 in [Vector2.RIGHT, Vector2.LEFT, Vector2.UP, Vector2.DOWN]:
+		flaeche.draw_line(m + d * 8.0, m + d * 21.0, f, 2.0)
+	flaeche.draw_rect(r, Color(0.85, 0.70, 0.35, 0.9), false, 2.0)
+	_schreib(p + Vector2(-10, 78), "Rechtsklick", 13, Color(0.85, 0.85, 0.85), 88, HORIZONTAL_ALIGNMENT_CENTER)
 
 ## Online-Duell: Rundenstand oben in der Mitte (eigene Punkte links), darunter Siegpunkte (Best of 5), Ping oben rechts
 func _runden(b: Vector2) -> void:
@@ -173,10 +221,23 @@ func _fluegel_feld(p: Vector2) -> void:
 	else:
 		var warn: bool = spielerin.flug_rest < 3.0 and spielerin.fliegt and fmod(Time.get_ticks_msec() * 0.001, 0.4) < 0.2
 		flaeche.draw_rect(Rect2(p + Vector2(0, 60.0 * (1.0 - voll)), Vector2(68, 60.0 * voll)), Color(1.0, 0.3, 0.15, 0.7) if warn else Color(0.35, 0.62, 0.95, 0.45))
-	for s in [-1.0, 1.0]:
-		var m := p + Vector2(34, 36)
-		flaeche.draw_colored_polygon(PackedVector2Array([m + Vector2(3 * s, 4), m + Vector2(8 * s, -10), m + Vector2(20 * s, -19), m + Vector2(29 * s, -17),
-			m + Vector2(25 * s, -6), m + Vector2(20 * s, 3), m + Vector2(13 * s, 10)]), f)
+	if spielerin.bogen:
+		# Bogenschuetzinnen fliegen mit Gewand und Baendern: ein wehendes Band
+		var t := Time.get_ticks_msec() * 0.001 * (3.0 if spielerin.fliegt else 0.8)
+		var oben := PackedVector2Array()
+		var unten := PackedVector2Array()
+		for i in 13:
+			var u := i / 12.0
+			var q := p + Vector2(8.0 + u * 52.0, 30.0 + sin(u * 5.5 + t) * 7.0 * u)
+			oben.append(q + Vector2(0, -4.5 + 1.5 * u))
+			unten.append(q + Vector2(0, 4.5 - 1.5 * u))
+		unten.reverse()
+		flaeche.draw_colored_polygon(oben + unten, f)
+	else:
+		for s in [-1.0, 1.0]:
+			var m := p + Vector2(34, 36)
+			flaeche.draw_colored_polygon(PackedVector2Array([m + Vector2(3 * s, 4), m + Vector2(8 * s, -10), m + Vector2(20 * s, -19), m + Vector2(29 * s, -17),
+				m + Vector2(25 * s, -6), m + Vector2(20 * s, 3), m + Vector2(13 * s, 10)]), f)
 	if ruhe > 0.0:
 		_schreib(p + Vector2(0, 41), "%d" % ceili(ruhe), 28, Color(1.0, 0.75, 0.7), 68, HORIZONTAL_ALIGNMENT_CENTER)
 	elif spielerin.fliegt:
@@ -232,14 +293,29 @@ func _spezial_feld(p: Vector2) -> void:
 	var f := Color(0.96, 0.94, 0.88) if bereit else Color(0.45, 0.45, 0.48)
 	var g := Color(1.0, 0.76, 0.32) if bereit else Color(0.4, 0.36, 0.28)
 	var m := p + Vector2(34, 30)
-	flaeche.draw_colored_polygon(PackedVector2Array([m + Vector2(0, -26), m + Vector2(4, -19), m + Vector2(4, 9), m + Vector2(-4, 9), m + Vector2(-4, -19)]), f)
-	flaeche.draw_line(m + Vector2(-10, 10), m + Vector2(10, 10), g, 4.0)
-	flaeche.draw_line(m + Vector2(0, 10), m + Vector2(0, 23), g, 4.0)
-	var l := PackedVector2Array()
-	for i in 40:
-		var k := i / 39.0
-		l.append(m + Vector2(sin(k * 15.0 + (t * 5.0 if bereit else 0.0)) * lerpf(15.0, 6.0, k), lerpf(8.0, -26.0, k)))
-	flaeche.draw_polyline(l, Color(g, 0.9), 2.0, true)
+	if spielerin.bogen:
+		# Dash: Pfeil mit Tempostrichen, darunter ein Punkt je Dash, der noch geht
+		var rest: int = spielerin.dash_rest()
+		var df := Color(0.96, 0.94, 0.88) if rest > 0 else Color(0.45, 0.45, 0.48)
+		var q := m + Vector2(6, -8)
+		flaeche.draw_colored_polygon(PackedVector2Array([q + Vector2(15, 0), q + Vector2(2, -11), q + Vector2(2, -4), q + Vector2(-11, -4), q + Vector2(-11, 4), q + Vector2(2, 4), q + Vector2(2, 11)]), df)
+		for i in 3:
+			flaeche.draw_line(q + Vector2(-28, -8 + i * 8), q + Vector2(-16, -8 + i * 8), Color(df, 0.8), 2.0)
+		for i in spielerin.DASH_FOLGE:
+			var o := p + Vector2(22 + i * 12, 46)
+			if i < rest:
+				flaeche.draw_circle(o, 4.5, Color(1.0, 0.85, 0.5))
+			else:
+				flaeche.draw_arc(o, 4.0, 0.0, TAU, 14, Color(0.7, 0.7, 0.75, 0.8), 1.5, true)
+	else:
+		flaeche.draw_colored_polygon(PackedVector2Array([m + Vector2(0, -26), m + Vector2(4, -19), m + Vector2(4, 9), m + Vector2(-4, 9), m + Vector2(-4, -19)]), f)
+		flaeche.draw_line(m + Vector2(-10, 10), m + Vector2(10, 10), g, 4.0)
+		flaeche.draw_line(m + Vector2(0, 10), m + Vector2(0, 23), g, 4.0)
+		var l := PackedVector2Array()
+		for i in 40:
+			var k := i / 39.0
+			l.append(m + Vector2(sin(k * 15.0 + (t * 5.0 if bereit else 0.0)) * lerpf(15.0, 6.0, k), lerpf(8.0, -26.0, k)))
+		flaeche.draw_polyline(l, Color(g, 0.9), 2.0, true)
 	if not bereit:
 		flaeche.draw_rect(Rect2(p + Vector2(0, 60.0 * (1.0 - s)), Vector2(68, 60.0 * s)), Color(0.6, 0.1, 0.1, 0.45))
 		_schreib(p + Vector2(0, 41), "%d" % ceili(spielerin.spezial_pause), 28, Color(1.0, 0.75, 0.7), 68, HORIZONTAL_ALIGNMENT_CENTER)
@@ -250,14 +326,22 @@ func _spezial_feld(p: Vector2) -> void:
 ## Keine Abklingzeit: fuellt sich von unten in der Figurfarbe mit Hieb-Schaden am Gegner, leuchtet pulsierend wenn voll
 func _x_feld(p: Vector2) -> void:
 	var r := Rect2(p, Vector2(68, 60))
-	var power: bool = spielerin.FIGUREN[spielerin.art].get("x", "") == "power"
-	var an: bool = spielerin.unsichtbar_zeit > 0.0 or spielerin.power_zeit > 0.0
+	var xa: String = spielerin.FIGUREN[spielerin.art].get("x", "")
+	var power: bool = xa == "power"
+	var pfeil_x: bool = xa == "eis" or xa == "feuer" # Bogenschuetzinnen: Eis- bzw. Feuerpfeil liegt auf
+	var an: bool = spielerin.unsichtbar_zeit > 0.0 or spielerin.power_zeit > 0.0 or (pfeil_x and spielerin.bogen and spielerin.bogen.x_pfeil != "")
 	var k: float = clampf(float(spielerin.x_ladung) / spielerin.X_LADUNG, 0.0, 1.0)
 	var voll := k >= 1.0 and not an
 	var t := Time.get_ticks_msec() * 0.001
 	var m := p + Vector2(34, 26)
 	var tn := Color(1.0, 0.68, 0.22) if power else Color(0.62, 0.26, 1.0)
 	var rand := Color(0.95, 0.76, 0.35) if power else Color(0.75, 0.55, 0.95)
+	if xa == "eis":
+		tn = Color(0.42, 0.80, 1.0)
+		rand = Color(0.62, 0.85, 1.0)
+	elif xa == "feuer":
+		tn = Color(1.0, 0.38, 0.10)
+		rand = Color(1.0, 0.60, 0.32)
 	if voll:
 		for i in 4:
 			flaeche.draw_rect(r.grow(3.0 + i * 3.0 + 2.0 * sin(t * 5.0)), Color(tn, 0.17 - i * 0.037))
@@ -271,7 +355,23 @@ func _x_feld(p: Vector2) -> void:
 		if k > 0.0 and k < 1.0:
 			flaeche.draw_rect(Rect2(p + Vector2(0, 60.0 - h), Vector2(68, 2)), Color(tn.lightened(0.5), 0.9))
 	var hell := voll or an
-	if power:
+	if xa == "eis":
+		# Schneeflocke
+		var g := Color(0.88, 0.97, 1.0) if hell else Color(0.62, 0.70, 0.78)
+		for i in 6:
+			var w := TAU * i / 6.0 + (t * 0.8 if an else 0.0)
+			var rr := Vector2(cos(w), sin(w))
+			flaeche.draw_line(m, m + rr * 19.0, g, 2.4)
+			for s_ in [-1.0, 1.0]:
+				flaeche.draw_line(m + rr * 11.0, m + rr * 11.0 + rr.rotated(0.8 * s_) * 6.0, g, 1.8)
+	elif xa == "feuer":
+		# Flamme
+		var g := Color(1.0, 0.86, 0.55) if hell else Color(0.72, 0.58, 0.48)
+		var z := sin(t * 9.0) * 2.0 if hell else 0.0
+		flaeche.draw_colored_polygon(PackedVector2Array([m + Vector2(0, 16), m + Vector2(-12, 6), m + Vector2(-10, -6), m + Vector2(-4, 0), m + Vector2(-3, -12),
+			m + Vector2(2 + z, -22), m + Vector2(5, -8), m + Vector2(9, -12), m + Vector2(12, 4)]), g)
+		flaeche.draw_colored_polygon(PackedVector2Array([m + Vector2(0, 14), m + Vector2(-5, 7), m + Vector2(-2, -2), m + Vector2(1, 4), m + Vector2(4, -4), m + Vector2(6, 8)]), Color(tn, 0.9))
+	elif power:
 		# goldene Stacheln strahlenfoermig
 		var g := Color(1.0, 0.86, 0.48) if hell else Color(1.0, 0.82, 0.4).lerp(Color(0.45, 0.45, 0.48), 0.55)
 		for i in 8:
@@ -293,7 +393,9 @@ func _x_feld(p: Vector2) -> void:
 		flaeche.draw_circle(m, 5.5, f)
 		if an:
 			flaeche.draw_line(m + Vector2(-18, 13), m + Vector2(18, -13), Color(1.0, 0.85, 1.0), 3.0)
-	if an:
+	if an and pfeil_x:
+		_schreib(p + Vector2(0, 56), "Pfeil", 15, Color.WHITE, 68, HORIZONTAL_ALIGNMENT_CENTER)
+	elif an:
 		_schreib(p + Vector2(0, 56), "%.1f" % (spielerin.power_zeit if power else spielerin.unsichtbar_zeit), 16, Color.WHITE, 68, HORIZONTAL_ALIGNMENT_CENTER)
 	else:
 		_schreib(p + Vector2(0, 56), "%d/%d" % [spielerin.x_ladung, spielerin.X_LADUNG], 14, Color(1.0, 0.95, 0.8) if voll else Color(0.9, 0.9, 0.92), 68, HORIZONTAL_ALIGNMENT_CENTER)

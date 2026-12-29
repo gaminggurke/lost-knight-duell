@@ -300,7 +300,7 @@ func aufprall(p: Vector3) -> void:
 func _process(delta: float) -> void:
 	if spielerin == null:
 		return
-	FARBE.violett = spielerin.violett
+	FARBE.fuer(spielerin)
 	var t: float = spielerin.spezial_zeit
 	var p: Vector3 = spielerin.get_global_transform_interpolated().origin
 	# --- Klinge

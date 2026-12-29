@@ -44,8 +44,7 @@ const _KOPF := "shader_type spatial;\nrender_mode unshaded, blend_mix, cull_disa
 
 static func _shader(name: String, code: String) -> ShaderMaterial:
 	var FARBE = load("res://farbe.gd")
-	if FARBE.violett:
-		name += "_violett"
+	name += FARBE.schluessel()
 	if not _lager.has(name):
 		var s := Shader.new()
 		s.code = _KOPF + FARBE.code(code)

@@ -307,7 +307,7 @@ func _punkt(s: float, h: float, v: float) -> Vector3:
 func _process(delta: float) -> void:
 	if zustand == "":
 		return
-	FARBE.violett = spielerin.violett
+	FARBE.fuer(spielerin)
 	if ult.laeuft:
 		_ausziehen()
 		return

@@ -3,7 +3,7 @@ extends Node
 ## Attacken zeigen (Q, E, X, Adler, Treffer, Lichtstaebe, Tarnung), einmal gezeichnet. Godot uebersetzt Shader und
 ## baut die Grafik-Pipelines erst beim ersten Zeichnen; ohne Vorwaermen geschah das mitten im Kampf (Haenger bis
 ## mehrere hundert Millisekunden, beim allerersten Start Sekunden).
-## Ablauf: Je Figur (Ritterin gold, Daemonin violett) entsteht eine unsichtbare Probe-Figur mit allen Effekten. Von allem,
+## Ablauf: Je Figur (Ritterin gold, Daemonin violett, Frostschuetzin eisblau, Flammenschuetzin feuerrot) entsteht eine unsichtbare Probe-Figur mit allen Effekten. Von allem,
 ## was gezeichnet werden kann, kommt eine winzige Kopie (gleiches Material, gleiches Netzformat) mitten in den Koerper
 ## der Menuefigur: unter einem Pixel gross und vom Koerper verdeckt, also nicht zu sehen. Nach wenigen Bildern ist alles
 ## wieder weg. Godot merkt sich Uebersetzungen und Pipelines je Shader-Code, darum profitieren auch die spaeter gebauten
@@ -12,6 +12,7 @@ extends Node
 const SPIELERIN := preload("res://spielerin.gd")
 const EFFEKTE := preload("res://effekte.gd")
 const FARBE := preload("res://farbe.gd")
+const PFEIL := preload("res://pfeil.gd")
 const KLEIN := 0.0002 # Massstab der Kopien (70 m hohe Lichtsaeule -> 1,4 cm, alles im Koerper der Menuefigur)
 static var bilder := 3 # so viele Bilder bleiben die Kopien stehen (Test: laenger)
 
@@ -46,11 +47,13 @@ func starten(p: Vector3) -> void:
 	buehne.global_position = p
 	buehne.scale = Vector3.ONE * KLEIN
 	var eigen: bool = SPIELERIN.FIGUREN[SPIELERIN.figur].get("violett", false)
+	var eigen_ton: String = SPIELERIN.FIGUREN[SPIELERIN.figur].get("ton", "")
 	for art in SPIELERIN.FIGUREN:
 		var t1 := Time.get_ticks_usec()
 		_figur(String(art), p)
 		zeiten[art] = (Time.get_ticks_usec() - t1) / 1000.0
 	FARBE.violett = eigen
+	FARBE.ton = eigen_ton
 	_adler(welt.get_node_or_null("Adler"), p)
 	# Alles, was im Lager entstanden ist (Effekte der Figuren, Splitter, Funken, Lichtstaebe ...), als Kopie zeigen
 	for g: GeometryInstance3D in lager.find_children("*", "GeometryInstance3D", true, false):
@@ -81,7 +84,7 @@ func _figur(art: String, p: Vector3) -> void:
 	fig.remove_from_group("gegner")
 	fig.collision_layer = 0
 	fig.collision_mask = 0
-	FARBE.violett = fig.violett
+	FARBE.fuer(fig)
 	# Effekte, die erst im Kampf entstehen (landen im Lager, weil die Figur dort steht)
 	var c := FARBE.c(Color(1.0, 0.70, 0.25))
 	var g := Vector3(0.05, 0.10, 0.01)
@@ -103,6 +106,21 @@ func _figur(art: String, p: Vector3) -> void:
 		pw._lichtspalt(p, 1.0, 0.3)
 	lager.add_child(fig._stachel_bauen())
 	fig._stachel_welle(p, Vector3.UP, 1.0, true)
+	if fig.bogen:
+		# Bogenschuetzinnen: fliegende Pfeile (Leuchtstreifen, Eis, Feuer, Gold) und die Nachbilder des Dashes
+		for a: String in ["", "eis", "feuer", "gold"]:
+			var pf := PFEIL.new()
+			lager.add_child(pf)
+			pf.starten(fig, p, Vector3.FORWARD, a, 0, 0, false, fig.bogen.x_netze.get(a, fig.bogen.pfeil_netz))
+		var geist := ShaderMaterial.new()
+		geist.shader = fig.bogen._geist_shader()
+		for x: MeshInstance3D in fig.modell.find_children("*", "MeshInstance3D", true, false):
+			if x.mesh and x.mesh.get_surface_count() > 0 and x.visible:
+				var mats := []
+				mats.resize(x.mesh.get_surface_count())
+				mats.fill(geist)
+				_koerper(x.mesh, mats, null, 0.0)
+				break
 	# Baender, die erst im Kampf Punkte bekommen (Schwertspur, Blitze der Ult)
 	_band(fig.spur.material_override, true, false)
 	_band(u.blitze.material_override, false, true)

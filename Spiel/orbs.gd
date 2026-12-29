@@ -1,6 +1,9 @@
 extends Node3D
-## Orbs auf der Karte: goldene gehoeren zur Ritterin, violette zur Daemonenkoenigin.
+## Orbs auf der Karte: goldene gehoeren zur Ritterin, violette zur Daemonenkoenigin, eisblaue zur Frostschuetzin,
+## feuerrote zur Flammenschuetzin. Im Duell liegen nur die Farben der beiden Kaempferinnen (je 4, gleiche Figur: 8).
 ## Ein Orb der eigenen Farbe laedt die Ult (5 Stueck noetig), einer der fremden Farbe verletzt.
+## Bogenschuetzinnen sammeln, indem sie einen Orb ihrer Farbe abschiessen (pfeil). Kommen sie naeher als 6 m,
+## verblassen die Orbs auf ihrem Bildschirm und lassen sich nicht beruehren (also auch kein Schaden).
 ## Gesammelte Orbs erscheinen nach kurzer Zeit an einer neuen, zufaelligen Stelle.
 ## Online-Duell (sync gesetzt): Der Host setzt alle Orbs und entscheidet, wer einen bekommt. Der Gast fragt an,
 ## der Host bestaetigt, dann verschwindet der Orb auf beiden Seiten. Ein Orb der fremden Farbe verletzt nur
@@ -13,7 +16,10 @@ const SCHADEN := 15
 const HOEHE := 1.0 # schwebt so hoch ueber dem Boden
 const ABSTAND := 6.0 # Mindestabstand zur Spielerin und zu anderen Orbs beim Erscheinen
 const KARTEN := preload("res://karten.gd") # Spielfeld der aktiven Karte
-const FARBEN := {"gold": Color(1.0, 0.70, 0.20), "violett": Color(0.66, 0.28, 1.0)}
+const FARBEN := {"gold": Color(1.0, 0.70, 0.20), "violett": Color(0.66, 0.28, 1.0), "eis": Color(0.42, 0.82, 1.0), "feuer": Color(1.0, 0.30, 0.10)}
+const NAMEN := {"gold": ["goldene", "Goldene"], "violett": ["violette", "Violette"], "eis": ["eisblaue", "Eisblaue"], "feuer": ["feuerrote", "Feuerrote"]}
+const NAH := 6.0 # Bogenschuetzinnen: so nah verblassen die Orbs
+const PFEIL_RADIUS := 0.42 # so nah muss ein Pfeil am Orb vorbei
 
 const HUELLE := """shader_type spatial;
 render_mode unshaded, blend_add, cull_back, depth_draw_never, shadows_disabled;
@@ -95,9 +101,28 @@ func zuruecksetzen() -> void:
 	warten.clear()
 	if sync and sync.host:
 		sync.orbs_leeren()
-	for f in FARBEN:
+	var n := 0
+	for f in _farben():
 		for i in JE_FARBE:
-			warten.append([f, 0.3 + i * 0.25])
+			warten.append([f, 0.3 + n * 0.25])
+			n += 1
+
+## Farben dieses Duells: je Kaempferin ihre Farbe (gleiche Figur: doppelt so viele dieser Farbe).
+## Ohne Gegnerin (Hauptmenue) die eigene und eine zweite.
+func _farben() -> Array:
+	var l: Array = []
+	var s := _spielerin()
+	if s and s.has_method("orb_farbe"):
+		l.append(s.orb_farbe())
+	if is_inside_tree():
+		for g in get_tree().get_nodes_in_group("gegner"):
+			if g.has_method("orb_farbe") and g.get_parent() == get_parent():
+				l.append(g.orb_farbe())
+				break
+	if l.size() < 2:
+		var e: String = l[0] if not l.is_empty() else "gold"
+		l = [e, "violett" if e == "gold" else "gold"]
+	return l
 
 func _spielerin() -> Node:
 	return get_parent().get_node_or_null("Spielerin")
@@ -116,8 +141,8 @@ func _physics_process(delta: float) -> void:
 			else:
 				warten.erase(w)
 				_neu(w[0], p)
-	if s == null or not s.lebt() or not s.steuerbar:
-		return
+	if s == null or not s.lebt() or not s.steuerbar or s.get("bogen") != null:
+		return # Bogenschuetzinnen beruehren keine Orbs (sie schiessen sie ab)
 	# Einsammeln: Orb in Reichweite der Spielerin
 	var fuss: Vector3 = s.global_position
 	var eigen: String = s.orb_farbe()
@@ -141,12 +166,54 @@ func _physics_process(delta: float) -> void:
 
 func _process(delta: float) -> void:
 	var t := Time.get_ticks_msec() * 0.001
+	var s := _spielerin()
+	var schuetzin: bool = s != null and s.get("bogen") != null
 	for o in orbs:
 		var n: Node3D = o.knoten
 		n.position.y = o.boden + HOEHE + sin(t * 2.2 + o.phase) * 0.12
 		n.get_child(0).rotation.y += delta * 1.4
+		var k := 1.0
+		if schuetzin:
+			k = smoothstep(NAH - 0.8, NAH + 0.6, n.global_position.distance_to(s.global_position + Vector3.UP))
+		_sicht(o, k)
 		var l: OmniLight3D = n.get_node("Licht")
-		l.light_energy = 1.4 + 0.3 * sin(t * 4.0 + o.phase)
+		l.light_energy = (1.4 + 0.3 * sin(t * 4.0 + o.phase)) * k
+
+## Orb ein- bzw. ausblenden (Bogenschuetzinnen in der Naehe), k = 1 voll sichtbar
+func _sicht(o: Dictionary, k: float) -> void:
+	if absf(float(o.get("sicht", 1.0)) - k) < 0.005:
+		return
+	o.sicht = k
+	for m: GeometryInstance3D in o.teile:
+		m.transparency = 1.0 - k
+		m.visible = k > 0.01
+	o.funken.visible = k > 0.3
+
+## Ein Pfeil fliegt von a nach b: trifft er einen Orb in der Farbe der Schuetzin, sammelt sie ihn ein (Antwort true,
+## der Pfeil verpufft). Durch Orbs der fremden Farbe fliegt er hindurch. So sammelt nur die eigene Spielerin.
+func pfeil(a: Vector3, b: Vector3, schuetzin: Node) -> bool:
+	if schuetzin == null or schuetzin != _spielerin() or not schuetzin.lebt():
+		return false
+	var eigen: String = schuetzin.orb_farbe()
+	for o in orbs:
+		if o.farbe != eigen:
+			continue
+		var p: Vector3 = o.knoten.global_position
+		if Geometry3D.get_closest_point_to_segment(p, a, b).distance_to(p) > PFEIL_RADIUS:
+			continue
+		if schuetzin.ult_zeit > 0.0 or schuetzin.ult_ladung >= schuetzin.ULT_ORBS:
+			return false # Ult schon voll: der Pfeil fliegt durch
+		if not _setzt_selbst():
+			# Gast: beim Host anfragen
+			if not o.get("angefragt", false):
+				o.angefragt = true
+				sync.orb_anfragen(o.id)
+			return true
+		if schuetzin.orb():
+			_weg(o, true)
+			return true
+		return false
+	return false
 
 ## Zufaellige freie Stelle auf begehbarem Boden (Strahl von oben)
 func _platz(s: Node):
@@ -252,7 +319,7 @@ func _neu(farbe: String, p: Vector3, id := -1) -> void:
 	n.add_child(f)
 	n.scale = Vector3.ONE * 0.01
 	create_tween().tween_property(n, "scale", Vector3.ONE, 0.5).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-	orbs.append({"knoten": n, "farbe": farbe, "boden": p.y, "phase": randf() * TAU, "id": id})
+	orbs.append({"knoten": n, "farbe": farbe, "boden": p.y, "phase": randf() * TAU, "id": id, "teile": [kern, huelle, strahl], "funken": f})
 
 ## Orb verschwindet mit einem Lichtstoss und kommt spaeter woanders wieder
 func _weg(o: Dictionary, eigen: bool) -> void:
