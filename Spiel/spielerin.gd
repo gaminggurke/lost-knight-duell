@@ -14,6 +14,7 @@ const SPEZIAL_ABKLINGZEIT := 25.0
 const HIEB_SCHADEN := 8
 const E_SCHADEN := 50 # Vorstoss (auch Sturz-E): wer im schmalen Strahl steht
 const E_DREH_SCHADEN := 10 # Drehung danach, nur ganz nah und nur wer nicht schon vom Stoss getroffen wurde
+const E_KREIS := 2.55 # Reichweite der Drehung (Mitte zu Mitte): Ring der Klinge (SPEZIAL.RADIUS) plus Koerperbreite
 const E_BREITE := 0.5 # so nah muss der Gegner an der Stossbahn sein (Meter, Mitte zu Mitte)
 # Taste X (je Figur, FIGUREN.*.x): Daemonenkoenigin wird unsichtbar
 const UNSICHTBAR_DAUER := 6.9
@@ -112,6 +113,7 @@ var spezial_richtung := Vector3.FORWARD
 var spezial_boden := true
 var gebremst := false
 var aufgespiesst: Array = []
+var e_vorn := {} # je Gegner: wie weit vorn er beim Stoss-Beginn stand (Stossrichtung)
 var effekt: Node3D
 var hand_alt: Node3D
 var hand_neu: Node3D
@@ -690,6 +692,23 @@ func _spezial_takt(delta: float) -> void:
 	if ruck > 0.0 and get_slide_collision_count() > 0 and get_slide_collision(0).get_normal().dot(spezial_richtung) < -0.7:
 		gebremst = true
 
+	# --- Am Gegner vorbei: steht er neben der Stossbahn, haelt sie an, sobald sie auf seiner Hoehe ist.
+	# So trifft ihn wenigstens die Drehung danach (vorher stiess sie an ihm vorbei und drehte sich zu weit weg).
+	if vorher_t < SPEZIAL.STOSS and t >= SPEZIAL.STOSS:
+		e_vorn.clear()
+		for g in gegner_liste():
+			if g != self and is_instance_valid(g):
+				e_vorn[g] = (g.global_position - von).dot(flach)
+	if t >= SPEZIAL.STOSS and t < SPEZIAL.STOSS_ENDE and not gebremst:
+		for g in gegner_liste():
+			if g == self or not g.lebt() or g in aufgespiesst or float(e_vorn.get(g, -9.0)) < -0.5:
+				continue
+			var d: Vector3 = g.global_position - global_position
+			var f := Vector3(d.x, 0, d.z)
+			if f.dot(flach) < 0.35 and f.length() < E_KREIS and absf(d.y) < 2.0:
+				gebremst = true
+				velocity = Vector3(0, minf(velocity.y, 0.0), 0)
+				break
 	# --- Aufspiessen: wer auf dem Weg steht, bleibt an der Klinge haengen
 	if t >= SPEZIAL.STOSS and t < SPEZIAL.DREH:
 		wucht = maxf(wucht, 0.8)
@@ -700,7 +719,9 @@ func _spezial_takt(delta: float) -> void:
 		wucht = 2.6
 		halt(0.07, 0.3)
 		_ton("e_dreh", -2.0, 1.0, 0.03)
-	if t >= SPEZIAL.DREH and t < SPEZIAL.DREH_ENDE + 0.05:
+	# Wen die Klinge im Kreis erreicht (Ring bis RADIUS plus Koerperbreite), den trifft sie, sobald sie vorbeistreicht.
+	# Prallt der Treffer an einem kurzen Schutz ab ("nichts"), versucht sie es bis kurz nach der Drehung weiter.
+	if t >= SPEZIAL.DREH and t < SPEZIAL.DREH_ENDE + 0.3:
 		var weit := TAU * dreh_fortschritt(t) + 0.5
 		for g in gegner_liste():
 			if g == self or not g.lebt() or g in aufgespiesst:
@@ -708,10 +729,10 @@ func _spezial_takt(delta: float) -> void:
 			var d: Vector3 = g.global_position - global_position
 			var f := Vector3(d.x, 0, d.z)
 			var hinter := fposmod(atan2(f.x, f.z) - winkel, TAU)
-			if f.length() < SPEZIAL.RADIUS and absf(d.y) < 2.0 and hinter < weit:
-				aufgespiesst.append(g)
-				schlag(g, global_position, E_DREH_SCHADEN, 0.4)
-				wucht = maxf(wucht, 1.6)
+			if f.length() < E_KREIS and absf(d.y) < 2.2 and hinter < weit:
+				if schlag(g, global_position, E_DREH_SCHADEN, 0.4) != "nichts":
+					aufgespiesst.append(g)
+					wucht = maxf(wucht, 1.6)
 		for x in get_tree().get_nodes_in_group("federn"):
 			if x.global_position.distance_to(global_position + Vector3.UP) < SPEZIAL.RADIUS:
 				x.weg()
@@ -764,6 +785,25 @@ func _sturz_zielen() -> void:
 	var h := strahl(global_position + Vector3.UP * 0.5, global_position + Vector3.DOWN * 60.0)
 	if h and h.position.y > -6.0:
 		sturz_ziel = h.position
+	# Steht ein Gegner unten in der Naehe, landet sie direkt neben ihm (Aufprall und Drehung treffen dann sicher)
+	var bester: Vector3 = Vector3.INF
+	var am_naechsten := 5.0
+	for g in gegner_liste():
+		if g == self or not g.lebt() or not g.sichtbar():
+			continue
+		var p: Vector3 = g.global_position
+		var waag := Vector2(p.x - global_position.x, p.z - global_position.z)
+		if p.y > global_position.y + 0.5 or waag.length() > am_naechsten:
+			continue
+		var zu := Vector3(-waag.x, 0, -waag.y).normalized() if waag.length() > 0.05 else Vector3.ZERO
+		var c := p + zu * 0.9
+		var unten := strahl(c + Vector3.UP * 1.0, c + Vector3.DOWN * 3.0)
+		if unten.is_empty() or not strahl(global_position + Vector3.UP * 0.9, unten.position + Vector3.UP * 0.4).is_empty():
+			continue
+		am_naechsten = waag.length()
+		bester = unten.position
+	if bester != Vector3.INF:
+		sturz_ziel = bester
 
 func _aufprall() -> void:
 	spezial_zeit = 0.96

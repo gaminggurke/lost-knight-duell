@@ -187,3 +187,9 @@ Neuer Arbeitsordner: lost-knight-duell/Quellen/bau (Skripte) und …/work (Zwisc
 - Uebungspuppe (spielerin.gd, _puppe_kampf): sieht die Spielerin bis 30 m (nicht unsichtbar, nur wenn steuerbar), schaut zu ihr (kamera_yaw), verfolgt sie (rennt ab 3,5 m), Hiebfolgen von 1-3 Hieben mit Pausen, E-Attacke aus 3-9 m (normale Abklingzeit), Block auf etwa 60 % der Hiebe und E-Attacken mit 0,06-0,14 s Reaktionszeit (bricht dafuer ihr Ausholen ab; Block-Abklingzeit wie bei der Spielerin).
 - Bewegung: Wandpruefung mit Schulterbreite, an Kanten nur hinunter, wenn unten Boden ist und die Spielerin tiefer steht. Kommt sie 1 s nicht naeher: seitlich herum oder Sprung (wenn dahinter Boden). Fliegt aufs Dach, wenn die Spielerin dort steht (nicht einer Fliegenden hinterher), unter Dachvorspruengen erst zurueck.
 - gegner_liste() der Puppe ist die Spielerin; sie kann die Spielerin mit dem Schwert besiegen (dann ihr Finisher). Test: Quellen/bau/test_puppe.gd -- <karte> [dach] (headless).
+
+## 12. Stand 29.12. (abends): E-Attacke trifft sicherer
+- Problem: Stand der Gegner neben der Stossbahn, stiess sie bis zu 8,5 m an ihm vorbei und drehte sich dort, die Drehung (Kreis) traf nie.
+- Jetzt (spielerin._spezial_takt): Steht ein Gegner beim Stoss-Beginn vorn oder seitlich (e_vorn), haelt sie an, sobald sie auf seiner Hoehe ist und er in Reichweite der Drehung liegt (E_KREIS 2,55 m = Ring 2,2 m + Koerper). Die Drehung trifft jeden in E_KREIS, wenn die Klinge vorbeistreicht; prallt der Treffer an kurzem Schutz ab, versucht sie es bis 0,3 s nach der Drehung weiter. Schaden unveraendert: Stoss 50, Drehung 10.
+- Sturz-E aus der Luft: steht ein Gegner unten im Umkreis von 5 m (sichtbar, freie Bahn), landet sie 0,9 m neben ihm (Aufprall 50).
+- Test: Quellen/bau/test_e.gd (headless; Physik laeuft mit 120 Takten/s, Bildzahlen in Tests entsprechend).
