@@ -15,6 +15,7 @@ func run() -> void:
 	load("res://spielerin.gd").figur = args[0]
 	var ordner: String = args[1]
 	var zeilen := FileAccess.get_file_as_string(args[2]).split("\n", false)
+	load("res://karten.gd").fest = "ruinen" # Tests laufen auf der ersten Karte
 	change_scene_to_file("res://main.tscn")
 	await warte(3.0)
 	var m := root.get_node("Main")

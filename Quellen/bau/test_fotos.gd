@@ -23,6 +23,7 @@ func run() -> void:
 	var S = load("res://spielerin.gd")
 	S.figur = args[0]
 	var ordner: String = args[1]
+	load("res://karten.gd").fest = "ruinen" # Tests laufen auf der ersten Karte
 	change_scene_to_file("res://main.tscn")
 	await warte(3.0)
 	var m := root.get_node("Main")

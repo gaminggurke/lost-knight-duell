@@ -5,6 +5,9 @@ func warte(s: float) -> void:
 	await create_timer(s, true, false, true).timeout
 func run() -> void:
 	load("res://spielerin.gd").figur = "ritterin"
+	# Tests laufen auf der ersten Karte, mit Argument "whitechapel" auf der zweiten (nahe an einer Hauswand)
+	var wc := "whitechapel" in OS.get_cmdline_user_args()
+	load("res://karten.gd").fest = "whitechapel" if wc else "ruinen"
 	change_scene_to_file("res://main.tscn")
 	await warte(4.0)
 	var m := root.get_node("Main")
@@ -12,6 +15,9 @@ func run() -> void:
 	await warte(2.0)
 	var s = m.get_node("Spielerin")
 	var p = m.puppe
+	if wc:
+		s._versetzen(Vector3(2.2, 0.1, 41.0))
+		await warte(0.5)
 	p.global_position = s.global_position + Vector3(0, 0, -1.2)
 	p.schutz = 0.0
 	p.treffer_schutz = 0.0

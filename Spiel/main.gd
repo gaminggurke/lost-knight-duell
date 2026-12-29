@@ -1,11 +1,16 @@
 extends Node3D
 ## Duell-Fassung: Karte, Licht, eine Kaempferin. Im Training laeuft die andere Figur als Uebungsgegner herum,
 ## im Online-Duell ist die andere Figur die Netz-Gegnerin (spielerin.gd netz = true, Abgleich in sync.gd).
+## Zwei Karten (karten.gd): Ruinen und Whitechapel. Im Menue waehlbar, im Online-Duell bestimmt der Host.
 
 const TON := preload("res://ton.gd")
 const GRAFIK := preload("res://grafik.gd")
 const SPIELERIN := preload("res://spielerin.gd")
-const START := Vector3(0, 0.1, 0)
+const KARTEN := preload("res://karten.gd")
+var karte: Node3D
+var _karten_teile: Array[Node] = [] # alles, was zur aktiven Karte gehoert (Modell, Kollision, Verdecker, Licht)
+var _karte_laedt := "" # diese Karte wird gerade im Hintergrund geladen
+var _karte_merken := true # eigene Wahl im Menue wird gespeichert, die Karte des Hosts im Online-Duell nicht
 var hud: CanvasLayer
 var menue: CanvasLayer
 var menue_kamera: Camera3D
@@ -19,14 +24,15 @@ var online := false # ein Online-Duell laeuft
 
 func _ready() -> void:
 	add_child(TON.new())
-	var karte: Node3D = load("res://modelle/karte.glb").instantiate()
-	add_child(karte)
-	_oberflaechen(karte)
-	GRAFIK.karte = karte
-	GRAFIK.karten_texturen()
-	preload("res://obergeschoss.gd").bauen(karte)
-	_kollision(karte)
-	_verdecker(karte)
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("karte="):
+			KARTEN.fest = a.substr(6)
+	var c := ConfigFile.new()
+	if KARTEN.daten().has(KARTEN.fest):
+		KARTEN.aktiv = KARTEN.fest
+	elif c.load(GRAFIK.DATEI) == OK and KARTEN.daten().has(String(c.get_value("spiel", "karte", ""))):
+		KARTEN.aktiv = String(c.get_value("spiel", "karte"))
+	_karte_bauen(load(KARTEN.k().modell))
 	orbs = preload("res://orbs.gd").new()
 	orbs.name = "Orbs"
 	add_child(orbs)
@@ -40,8 +46,7 @@ func _ready() -> void:
 	var fin := preload("res://finisher.gd").new() # Finisher nach einem toedlichen Schwerthieb
 	fin.name = "Finisher"
 	add_child(fin)
-	_licht()
-	$Spielerin.start(START)
+	$Spielerin.start(KARTEN.k().start)
 	_spiel()
 
 func _spiel() -> void:
@@ -57,6 +62,7 @@ func _spiel() -> void:
 	menue.spielen.connect(_los)
 	menue.hauptmenue.connect(_hauptmenue)
 	menue.figur_wechseln.connect(_figur_wechseln)
+	menue.karte_wechseln.connect(karte_waehlen)
 	ResourceLoader.load_threaded_request(SPIELERIN.FIGUREN.daemon.modell) # im Hintergrund vorladen
 	menue_kamera = Camera3D.new()
 	menue_kamera.fov = 42
@@ -91,11 +97,15 @@ func _oberflaechen(karte: Node3D) -> void:
 				s.metallic = 0.55
 				s.roughness = 0.5
 
-func _kollision(karte: Node3D) -> void:
+func _kollision(k: Node3D) -> StaticBody3D:
 	# Punkte in Weltkoordinaten umrechnen: Die Physik vertraegt keine skalierten Koerper.
 	var koerper := StaticBody3D.new()
+	koerper.name = "Kartenkollision"
 	add_child(koerper)
-	for m: MeshInstance3D in karte.find_children("*", "MeshInstance3D", true, false):
+	var ohne: Array = KARTEN.k().ohne_kollision
+	for m: MeshInstance3D in k.find_children("*", "MeshInstance3D", true, false):
+		if ohne.any(func(n: String) -> bool: return String(m.name).begins_with(n)):
+			continue
 		var punkte := m.global_transform * m.mesh.get_faces()
 		if punkte.is_empty():
 			continue
@@ -105,13 +115,17 @@ func _kollision(karte: Node3D) -> void:
 		var c := CollisionShape3D.new()
 		c.shape = form
 		koerper.add_child(c)
+	return koerper
 
 ## Verdecker: grosse Waende und Boeden der Karte. Was dahinter liegt, zeichnet Godot nicht.
 ## (Die Karte ist dafuer in Kacheln zerlegt, siehe minigame/Quellen/bau/karte_teilen.py)
-func _verdecker(karte: Node3D) -> void:
+func _verdecker(k: Node3D) -> OccluderInstance3D:
 	var punkte := PackedVector3Array()
 	var ecken := PackedInt32Array()
-	for m: MeshInstance3D in karte.find_children("*", "MeshInstance3D", true, false):
+	var ohne: Array = KARTEN.k().ohne_kollision
+	for m: MeshInstance3D in k.find_children("*", "MeshInstance3D", true, false):
+		if ohne.any(func(n: String) -> bool: return String(m.name).begins_with(n)):
+			continue
 		for i in m.mesh.get_surface_count():
 			var mat := m.mesh.surface_get_material(i) as BaseMaterial3D
 			if mat and mat.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED:
@@ -132,15 +146,104 @@ func _verdecker(karte: Node3D) -> void:
 	var o := ArrayOccluder3D.new()
 	o.set_arrays(punkte, ecken)
 	var oi := OccluderInstance3D.new()
+	oi.name = "Verdecker"
 	oi.occluder = o
 	add_child(oi)
+	return oi
 
+## Aktive Karte (KARTEN.aktiv) aus ihrer Szene aufbauen, eine alte Karte samt Kollision, Verdeckern und Licht vorher weg
+func _karte_bauen(szene: PackedScene) -> void:
+	for n in _karten_teile:
+		if is_instance_valid(n):
+			n.get_parent().remove_child(n)
+			n.queue_free()
+	_karten_teile.clear()
+	GRAFIK.karte_weg()
+	var d := KARTEN.k()
+	karte = szene.instantiate()
+	karte.name = "Karte"
+	add_child(karte)
+	_karten_teile.append(karte)
+	if KARTEN.aktiv == "ruinen":
+		_oberflaechen(karte)
+		GRAFIK.karte = karte
+		GRAFIK.karten_texturen()
+	if d.obergeschoss:
+		preload("res://obergeschoss.gd").bauen(karte)
+	_karten_teile.append(_kollision(karte))
+	_karten_teile.append(_verdecker(karte))
+	# Licht, Himmel, Nebel und Lampen der Karte (karte.gd bzw. karte2.gd)
+	var l: Node = load(d.licht).new()
+	l.name = "Kartenlicht"
+	if "karte" in l:
+		l.set("karte", karte)
+	add_child(l)
+	_karten_teile.append(l)
 
-## Licht, Himmel, Nebel und Fackeln der Karte (karte.gd)
-func _licht() -> void:
-	var k := preload("res://karte.gd").new()
-	k.name = "Kartenlicht"
-	add_child(k)
+## Karte im Menue waehlen: laedt im Hintergrund, dann wird gewechselt (menue.gd zeigt so lange "laedt").
+## merken = false: Karte vom Host (Online-Duell), die eigene gespeicherte Wahl bleibt.
+func karte_waehlen(n: String, merken := true) -> void:
+	_karte_merken = merken
+	if not KARTEN.daten().has(n) or (n == KARTEN.aktiv and _karte_laedt == ""):
+		return
+	if _karte_laedt != "":
+		if _karte_laedt == n:
+			return
+		ResourceLoader.load_threaded_get(KARTEN.daten()[_karte_laedt].modell) # alte Anfrage abschliessen
+	if n == KARTEN.aktiv:
+		_karte_laedt = ""
+		return
+	_karte_laedt = n
+	ResourceLoader.load_threaded_request(KARTEN.daten()[n].modell)
+	if menue:
+		menue.karte_gewechselt() # zeigt "laedt"
+
+## Sofort wechseln (Duellstart beim Gast, falls die Karte noch nicht da ist), wartet auf die Physik
+func karte_sofort(n: String) -> void:
+	if not KARTEN.daten().has(n):
+		return
+	if n == KARTEN.aktiv and _karte_laedt == "":
+		return
+	var szene: PackedScene
+	if _karte_laedt != "":
+		var alt := _karte_laedt
+		_karte_laedt = ""
+		var s: Resource = ResourceLoader.load_threaded_get(KARTEN.daten()[alt].modell)
+		if alt == n:
+			szene = s
+	if n == KARTEN.aktiv:
+		return
+	if szene == null:
+		szene = load(KARTEN.daten()[n].modell)
+	_karte_merken = false
+	await _karte_wechseln(n, szene)
+
+func karte_laedt() -> String:
+	return _karte_laedt
+
+func _karte_wechseln(n: String, szene: PackedScene) -> void:
+	KARTEN.aktiv = n
+	if _karte_merken:
+		var c := ConfigFile.new()
+		c.load(GRAFIK.DATEI)
+		c.set_value("spiel", "karte", n)
+		c.save(GRAFIK.DATEI)
+	_karte_bauen(szene)
+	# gleich an den neuen Start (sonst zeigt die Kamera kurz die neue Karte vom alten Platz aus)
+	$Spielerin.start(KARTEN.k().start)
+	$Spielerin.velocity = Vector3.ZERO
+	# Die neue Kollision gibt es fuer Strahlen erst nach einem Physikschritt
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	$Spielerin.start(KARTEN.k().start)
+	if is_instance_valid(puppe):
+		puppe.start(_puppe_platz())
+	if orbs:
+		orbs.zuruecksetzen()
+	if adler:
+		adler.zuruecksetzen()
+	if menue:
+		menue.karte_gewechselt()
 
 func _hinweis() -> void:
 	var c := CanvasLayer.new()
@@ -196,7 +299,7 @@ func _figur_bauen() -> void:
 	neu.set_script(SPIELERIN)
 	neu.name = "Spielerin"
 	add_child(neu)
-	neu.start(START)
+	neu.start(KARTEN.k().start)
 	hud.spielerin = neu
 	neu.verletzt.connect(func(): hud.puls = 1.0)
 	neu.gestorben.connect(_verloren)
@@ -244,12 +347,13 @@ func _puppe_weg() -> void:
 ## Freier Boden einige Meter vor dem Start
 func _puppe_platz() -> Vector3:
 	var raum := get_world_3d().direct_space_state
-	for o in [Vector3(0, 0, -7), Vector3(5, 0, -5), Vector3(-4, 0, -6), Vector3(6, 0, 0), Vector3(0, 0, 6), Vector3(0, 0, -4)]:
-		var p: Vector3 = START + o
+	var start: Vector3 = KARTEN.k().start
+	for o: Vector3 in KARTEN.k().puppe:
+		var p: Vector3 = start + o
 		var h := raum.intersect_ray(PhysicsRayQueryParameters3D.create(p + Vector3.UP * 6.0, p + Vector3.DOWN * 4.0))
-		if not h.is_empty() and h.normal.y > 0.8 and absf(h.position.y - START.y) < 1.5:
+		if not h.is_empty() and h.normal.y > 0.8 and absf(h.position.y - start.y) < 1.5:
 			return h.position + Vector3.UP * 0.1
-	return START + Vector3(0, 0, -3)
+	return start + Vector3(0, 0, -3)
 
 func _puppe_besiegt() -> void:
 	var p := puppe
@@ -275,9 +379,11 @@ func _verloren() -> void:
 
 # ---------------------------------------------------------------- Online-Duell
 ## Vom Netz-Autoload auf beiden Seiten aufgerufen, sobald die Host-Spielerin "Start" drueckt
-func duell_beginnen(meine: String, gegner: String) -> void:
+func duell_beginnen(meine: String, gegner: String, karte_name := "") -> void:
 	if online:
 		_duell_aufraeumen()
+	if karte_name != "" and (karte_name != KARTEN.aktiv or _karte_laedt != ""):
+		await karte_sofort(karte_name)
 	if SPIELERIN.FIGUREN.has(meine):
 		SPIELERIN.figur = meine
 		if $Spielerin.art != meine:
@@ -299,7 +405,7 @@ func duell_beginnen(meine: String, gegner: String) -> void:
 	gegnerin.netz = true
 	gegnerin.sync = sync
 	add_child(gegnerin)
-	gegnerin.start(sync.STARTPUNKTE[1 if multiplayer.is_server() else 0])
+	gegnerin.start(KARTEN.k().startpunkte[1 if multiplayer.is_server() else 0])
 	hud.gegner = gegnerin
 	var n := get_node_or_null("/root/Netz")
 	hud.gegner_name = String(n.get("gegner_name")) if n and n.get("gegner_name") else ""
@@ -379,6 +485,18 @@ func _netz_trennen() -> void:
 		multiplayer.multiplayer_peer.close()
 
 func _process(_delta: float) -> void:
+	if _karte_laedt != "":
+		var pfad: String = KARTEN.daten()[_karte_laedt].modell
+		var st := ResourceLoader.load_threaded_get_status(pfad)
+		if st == ResourceLoader.THREAD_LOAD_LOADED:
+			var n := _karte_laedt
+			_karte_laedt = ""
+			_karte_wechseln(n, ResourceLoader.load_threaded_get(pfad))
+		elif st != ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			push_warning("Karte %s konnte nicht geladen werden" % _karte_laedt)
+			_karte_laedt = ""
+			if menue:
+				menue.karte_gewechselt()
 	if menue_kamera and menue_kamera.current:
 		# Langsame Fahrt vor der Figur, sie steht dabei rechts im Bild
 		var t := Time.get_ticks_msec() * 0.001

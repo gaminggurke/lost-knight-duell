@@ -11,7 +11,8 @@ signal fehler(text: String) # verstaendliche Fehlermeldung fuer das Menue
 signal beitritt             # Beitritt ueber Steam-Einladung oder Freundesliste hat begonnen
 
 const SPIELERIN := preload("res://spielerin.gd")
-const VERSION := 1                        # beide Seiten muessen dieselbe Fassung haben
+const KARTEN := preload("res://karten.gd")
+const VERSION := 2                        # beide Seiten muessen dieselbe Fassung haben (2: Kartenwahl)
 const KENNZEICHEN := "lost_knight_duell"  # damit fremde Spacewar-Lobbys nicht passen
 const APP_ID := 480                       # Spacewar, kostenlose Test-App von Valve
 const PORT := 24680
@@ -32,6 +33,7 @@ var ping_ms := 0          # Hin und zurueck, geglaettet
 var meine_figur := "ritterin"
 var gegner_figur := ""
 var gegner_name := ""
+var karte := ""           # Karte des Duells: beim Host die eigene Wahl, beim Gast die vom Host gemeldete
 var im_duell := false     # Host hat Start gedrueckt, das Duell laeuft
 # ---- fuer das Menue
 var mein_name := "Spielerin"
@@ -401,6 +403,8 @@ func _peer_da(id: int) -> void:
 	status = "Verbunden"
 	print("Netz: verbunden mit Peer %d" % id)
 	_hallo.rpc_id(id, mein_name, meine_figur, VERSION)
+	if ist_host:
+		_karte.rpc_id(id, host_karte())
 	verbunden.emit(id)
 	geaendert.emit()
 
@@ -520,6 +524,38 @@ func _figur(f: String) -> void:
 	gegner_figur = f
 	geaendert.emit()
 
+## Karte waehlen (nur der Host): wird gleich geladen und dem Gast gemeldet, der sie ebenfalls schon laedt
+func karte_waehlen(k: String) -> void:
+	if not ist_host or im_duell or not KARTEN.daten().has(k):
+		return
+	karte = k
+	var m := _main()
+	if m:
+		m.karte_waehlen(k)
+	if gegner_id != 0:
+		_karte.rpc_id(gegner_id, k)
+	geaendert.emit()
+
+## Welche Karte der Host gerade hat (auch wenn sie noch laedt)
+func host_karte() -> String:
+	var m := _main()
+	if m and m.karte_laedt() != "":
+		return m.karte_laedt()
+	return KARTEN.aktiv
+
+func _main() -> Node:
+	return get_tree().root.get_node_or_null("Main")
+
+@rpc("any_peer", "call_remote", "reliable")
+func _karte(k: String) -> void:
+	if multiplayer.get_remote_sender_id() != 1 or not KARTEN.daten().has(k):
+		return
+	karte = k
+	var m := _main()
+	if m:
+		m.karte_waehlen(k, false)
+	geaendert.emit()
+
 ## Revanche nach dem Duell: beide druecken den Knopf, dann startet der Host sofort ein neues Duell
 func revanche() -> void:
 	if gegner_id == 0 or im_duell or ich_revanche:
@@ -549,10 +585,11 @@ func kann_starten() -> bool:
 func starten() -> void:
 	if not kann_starten():
 		return
-	_starten.rpc(meine_figur, gegner_figur)
+	_starten.rpc(meine_figur, gegner_figur, host_karte())
 
 @rpc("authority", "call_local", "reliable")
-func _starten(host_figur: String, gast_figur: String) -> void:
+func _starten(host_figur: String, gast_figur: String, karte_name: String) -> void:
+	karte = karte_name
 	meine_figur = host_figur if ist_host else gast_figur
 	gegner_figur = gast_figur if ist_host else host_figur
 	im_duell = true
@@ -562,7 +599,7 @@ func _starten(host_figur: String, gast_figur: String) -> void:
 	geaendert.emit()
 	var m := get_tree().root.get_node_or_null("Main")
 	if m and m.has_method("duell_beginnen"):
-		m.duell_beginnen(meine_figur, gegner_figur)
+		m.duell_beginnen(meine_figur, gegner_figur, karte_name)
 	else:
 		print("Netz: Duell beginnt (%s gegen %s), Main.duell_beginnen fehlt noch" % [meine_figur, gegner_figur])
 

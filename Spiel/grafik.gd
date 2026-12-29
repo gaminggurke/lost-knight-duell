@@ -19,6 +19,7 @@ static var fenster: Viewport
 static var karte: Node3D # gesetzt in main.gd: auf Ultra bekommt die Karte ihre alten, unkomprimierten Texturen
 static var _karten_alt := {} # Material -> {Texturplatz: komprimierte Textur}
 static var _ultra_cache := {}
+static var schatten_stufen := 4 # hoechstens so viele Mond-/Sonnenschatten-Stufen (Whitechapel: 2, die Gassen sind eng)
 
 static func einrichten(f: Viewport, e: Environment, s: DirectionalLight3D) -> void:
 	fenster = f
@@ -61,7 +62,14 @@ static func anwenden() -> void:
 		RenderingServer.directional_shadow_atlas_set_size(s.schatten, true)
 		RenderingServer.directional_soft_shadow_filter_set_quality(s.weich)
 		# Weniger Schattenstufen auf Mittel: die Karte muss dann nur zweimal statt viermal fuer Schatten gezeichnet werden
-		sonne.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if stufe <= 1 else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+		sonne.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if stufe <= 1 or schatten_stufen <= 2 else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+## Kartenwechsel: die alte Karte loslassen (sonst blieben ihre Materialien und Texturen im Speicher)
+static func karte_weg() -> void:
+	karte = null
+	schatten_stufen = 4
+	_karten_alt.clear()
+	_ultra_cache.clear()
+
 ## Karten-Texturen: unter Ultra komprimiert (spart viel Grafikspeicher), auf Ultra die alten Originale
 ## aus res://modelle/ultra/ (gleiche Dateien mit den alten Importeinstellungen, ohne Komprimierung).
 static func karten_texturen() -> void:

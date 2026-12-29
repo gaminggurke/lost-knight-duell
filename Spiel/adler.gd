@@ -16,9 +16,7 @@ const KREIS := 0.55 # Radius, auf dem er ruhig kreist
 const SCHWEBEN := 0.9 # so hoch kreist er ueber dem Boden (niedrig, hinter Mauern kaum zu sehen)
 const RAND := 7.0 # er erscheint nur so nah am Rand der Karte, nie in der Mitte
 const ABSTAND := 10.0 # Mindestabstand zur Spielerin beim Erscheinen
-const HOECHSTENS := 17.5 # die obere Halle liegt bei 16,7 m, darueber sind nur Daecher
-const FELD_MIN := Vector3(-5, 0, -41)
-const FELD_MAX := Vector3(34, 0, 20.5)
+const KARTEN := preload("res://karten.gd") # Spielfeld und hoechster Boden (adler_hoehe) je Karte
 const ANLAUF := 0.6 # Sekunden: Aufflammen und Steigen
 const KURVE := 1.7 # Sekunden fuer die weite Kurve hinter den Gegner
 const STURZ := 0.55 # Sekunden fuer den letzten Stoss von hinten
@@ -214,11 +212,12 @@ func _platz():
 	var bester = null
 	var beste_deckung := -1
 	for versuch in 160:
-		var x := randf_range(FELD_MIN.x + 1.0, FELD_MAX.x - 1.0)
-		var z := randf_range(FELD_MIN.z + 1.0, FELD_MAX.z - 1.0)
+		var zp := KARTEN.zufall()
+		var x := zp.x
+		var z := zp.z
 		# nur in einem Streifen am Rand der Karte
-		var zum_rand := minf(minf(x - FELD_MIN.x, FELD_MAX.x - x), minf(z - FELD_MIN.z, FELD_MAX.z - z))
-		if zum_rand > RAND and versuch < 150:
+		var zum_rand := KARTEN.zum_rand(zp)
+		if zum_rand < 1.0 or (zum_rand > RAND and versuch < 150):
 			continue
 		var boeden: Array[Vector3] = []
 		var oben := 32.0
@@ -227,7 +226,7 @@ func _platz():
 			if h.is_empty():
 				break
 			var hp: Vector3 = h.position
-			if h.normal.y > 0.85 and hp.y > -0.5 and hp.y < HOECHSTENS:
+			if h.normal.y > 0.85 and hp.y > -0.5 and hp.y < float(KARTEN.k().adler_hoehe):
 				boeden.append(hp)
 			oben = hp.y - 0.05
 		if boeden.is_empty():

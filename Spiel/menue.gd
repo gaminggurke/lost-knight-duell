@@ -4,11 +4,13 @@ extends CanvasLayer
 signal spielen      # neues Spiel
 signal hauptmenue
 signal figur_wechseln
+signal karte_wechseln(name: String)
 
 enum {START, SPIEL, PAUSE, ENDE}
 const TON := preload("res://ton.gd")
 const GRAFIK := preload("res://grafik.gd")
 const SPIELERIN := preload("res://spielerin.gd")
+const KARTEN := preload("res://karten.gd")
 const GOLD := Color(0.93, 0.77, 0.42)
 
 var zustand := START
@@ -37,6 +39,9 @@ var _l_gegner: Label
 var _start_knopf: Button
 var _kopier_knopf: Button
 var _figur_knoepfe := {}
+var _karten_knoepfe := {}
+var _l_karte: Label
+var _startseite := false
 var _auffrischen_ab := 0.0
 
 func _ready() -> void:
@@ -217,6 +222,7 @@ func _zeigen(t: String, groesse: int, z: String, liste: Array) -> void:
 	regler.visible = false
 	online.visible = false
 	seite = ""
+	_startseite = false
 	knoepfe.visible = true
 	for e in liste:
 		_knopf(e[0], e[1])
@@ -253,8 +259,29 @@ func start_zeigen(knopf := 0) -> void:
 	get_tree().paused = false
 	_zeigen("Lost Knight", 110, "Duell – zwei Kämpfer, fünf Runden", [
 		["Training", _los], ["Figur: " + SPIELERIN.FIGUREN[SPIELERIN.figur].name, figur_wechseln.emit],
+		[_karten_text(), func(): karte_wechseln.emit(KARTEN.naechste(_karte_ziel()))],
 		["Online-Duell", online_zeigen], ["Steuerung", _hilfe_zeigen], ["Einstellungen", _einstellungen_zeigen], ["Beenden", _beenden]])
+	_startseite = true
 	knoepfe.get_child(knopf).grab_focus()
+
+## Karte, die gerade gilt (oder im Hintergrund laedt)
+func _karte_ziel() -> String:
+	var m := get_parent()
+	if m and m.has_method("karte_laedt") and m.karte_laedt() != "":
+		return m.karte_laedt()
+	return KARTEN.aktiv
+
+func _karten_text() -> String:
+	var m := get_parent()
+	var laedt: bool = m != null and m.has_method("karte_laedt") and m.karte_laedt() != ""
+	return "Karte: " + KARTEN.name_von(_karte_ziel()) + (" …" if laedt else "")
+
+## main.gd meldet: die neue Karte ist da (oder das Laden ist fehlgeschlagen)
+func karte_gewechselt() -> void:
+	if _startseite and zustand == START and visible:
+		start_zeigen(2)
+	elif seite == "lobby":
+		_lobby_auffrischen()
 
 func pause_zeigen() -> void:
 	zustand = PAUSE
@@ -446,7 +473,7 @@ func online_zeigen(meldung := "") -> void:
 	var steam: bool = netz != null and netz.steam_da()
 	var z: String = "Über Steam gegen Freunde – du spielst als %s" % netz.mein_name if steam else (netz.steam_fehler if netz else "Online-Duell nicht verfügbar")
 	_zeigen("Online-Duell", 72, z, [["Duell erstellen", _erstellen], ["Mit Code beitreten", _code_beitreten],
-		["Direkt per IP", _direkt_zeigen], ["Zurück", start_zeigen.bind(2)]])
+		["Direkt per IP", _direkt_zeigen], ["Zurück", start_zeigen.bind(3)]])
 	seite = "online"
 	_code_feld = _feld("Code eingeben", 8)
 	knoepfe.add_child(_code_feld)
@@ -591,6 +618,31 @@ func lobby_zeigen() -> void:
 	var lg := _text(24, Color(0.86, 0.86, 0.9), raster)
 	lg.text = "Gegner"
 	_l_gegner = _text(26, Color(0.95, 0.93, 0.88), raster)
+	# Kartenwahl: der Host waehlt, der Gast sieht die Wahl (seine Karte laedt dann schon im Hintergrund)
+	var lk := _text(24, Color(0.86, 0.86, 0.9), raster)
+	lk.text = "Karte"
+	_karten_knoepfe.clear()
+	_l_karte = null
+	if netz.ist_host:
+		var kwahl := HBoxContainer.new()
+		kwahl.add_theme_constant_override("separation", 10)
+		raster.add_child(kwahl)
+		var kg := ButtonGroup.new()
+		for k in KARTEN.REIHE:
+			var b := _klein(_knopf(KARTEN.name_von(k), func(): netz.karte_waehlen(k)), 22)
+			b.reparent(kwahl)
+			b.toggle_mode = true
+			b.button_group = kg
+			var an := _kasten(Color(0.62, 0.46, 0.18), GOLD)
+			an.content_margin_left = 16
+			an.content_margin_right = 16
+			an.content_margin_top = 5
+			an.content_margin_bottom = 5
+			b.add_theme_stylebox_override("pressed", an)
+			b.add_theme_stylebox_override("hover_pressed", an)
+			_karten_knoepfe[k] = b
+	else:
+		_l_karte = _text(26, Color(0.95, 0.93, 0.88), raster)
 	_meldung_bauen(netz.letzter_fehler if not netz.aktiv else "")
 	online.visible = true
 	_online_platz(true)
@@ -630,6 +682,12 @@ func _lobby_auffrischen() -> void:
 		_l_gegner.text = "%s: %s" % [netz.gegner_name, SPIELERIN.FIGUREN[netz.gegner_figur].name]
 	else:
 		_l_gegner.text = "—"
+	var laedt := _karte_ziel() != KARTEN.aktiv
+	for k in _karten_knoepfe:
+		_karten_knoepfe[k].set_pressed_no_signal(k == _karte_ziel())
+		_karten_knoepfe[k].text = KARTEN.name_von(k) + (" …" if laedt and k == _karte_ziel() else "")
+	if _l_karte:
+		_l_karte.text = (KARTEN.name_von(netz.karte) + (" (lädt …)" if laedt else "")) if netz.karte != "" else "—"
 	if _start_knopf:
 		_start_knopf.disabled = not netz.kann_starten()
 
@@ -679,7 +737,7 @@ func _zur_lobby() -> void:
 func _seite_zurueck() -> void:
 	match seite:
 		"online":
-			start_zeigen(2)
+			start_zeigen(3)
 		"direkt":
 			online_zeigen()
 		"lobby":

@@ -15,8 +15,8 @@ const SIEGE := 3 # so viele Runden muss man gewinnen
 const PAUSE := 3.5 # Sekunden zwischen Rundenende und naechster Runde
 const FINISHER_DAUER: float = preload("res://finisher.gd").DAUER # so viel spaeter nach einem Finisher
 const SENDE_TAKT := 2 # bei 120 Physik-Takten pro Sekunde: jeder zweite = 60 Pakete pro Sekunde
-# Zwei feste Startpunkte, weit auseinander in der langen Gasse, sie schauen sich an (Hoehe per Strahl)
-const STARTPUNKTE := [Vector3(0.6, 0.0, 1.5), Vector3(0.6, 0.0, -25.5)]
+# Zwei feste Startpunkte je Karte (karten.gd), weit auseinander, sie schauen sich an (Hoehe per Strahl)
+const KARTEN := preload("res://karten.gd") # Startpunkte je Karte: KARTEN.k().startpunkte
 # Zustand als PackedFloat32Array (104 Byte): Stellen im Paket
 enum {Z_T, Z_X, Z_Y, Z_Z, Z_VX, Z_VY, Z_VZ, Z_DREH, Z_NEIG, Z_HUB, Z_FLAGS, Z_LAGE, Z_BLOCK, Z_LEBEN,
 	Z_FLUG_RUHE, Z_FLUG_REST, Z_E, Z_Q, Z_HIEB, Z_HIEB_NR, Z_HSTURZ, Z_POWER, Z_TARN, Z_FUESSE, Z_ULT_LADUNG, Z_X_LADUNG, Z_ANZAHL}
@@ -464,7 +464,8 @@ func _runde_neu(nr: int, ph: int, pg: int) -> void:
 	runde = nr
 	punkte = [ph, pg]
 	runde_laeuft = true
-	main.runde_aufbauen(STARTPUNKTE[0 if host else 1], STARTPUNKTE[1 if host else 0])
+	var sp: Array = KARTEN.k().startpunkte
+	main.runde_aufbauen(sp[0 if host else 1], sp[1 if host else 0])
 	var p := meine_punkte()
 	main.hud.melden("Runde %d" % nr, "Kampf!" if nr == 1 else "%d : %d" % p)
 

@@ -47,13 +47,11 @@ const BLOCK_ABKLINGZEIT := 1.5
 const FLUG := 4.2
 const FLUG_SCHNELL := 7.0
 const STEIGEN := 3.4
-const DECKE := 24.0
 const FLUGZEIT := 10.0 # so lange tragen die Fluegel insgesamt
 const FLUG_RUHE := 10.0 # danach bleiben sie so lange eingeklappt
 const EINKLAPPEN := 0.95
 const AUSKLAPPEN := 1.05
-const FELD_MIN := Vector3(-5, 0, -41)
-const FELD_MAX := Vector3(34, 0, 20.5)
+const KARTEN := preload("res://karten.gd") # Spielfeld und Flughoehe (decke) je Karte
 
 const GEHEN := 1.45
 const RENNEN := 4.4
@@ -1636,7 +1634,10 @@ func _puppe_weg(delta: float) -> Vector3:
 	var d := puppe_ziel - global_position
 	d.y = 0.0
 	if puppe_ziel == Vector3.ZERO or d.length() < 0.6:
-		puppe_ziel = startpunkt + Vector3(randf_range(-7.0, 7.0), 0, randf_range(-7.0, 7.0))
+		for versuch in 8:
+			puppe_ziel = startpunkt + Vector3(randf_range(-7.0, 7.0), 0, randf_range(-7.0, 7.0))
+			if KARTEN.zum_rand(puppe_ziel) > 1.0:
+				break
 		puppe_warte = randf_range(0.4, 2.2)
 		if randf() < 0.3:
 			puppe_rennt = 2.5
@@ -1773,7 +1774,7 @@ func _physics_process(delta: float) -> void:
 		if schlaegt_zu and zum_gegner != Vector3.ZERO:
 			steig = clampf(zum_gegner.y * 5.0, -4.0, 4.0)
 		velocity.y = move_toward(velocity.y, steig, (13.0 if velocity.y > 0.0 else 32.0) * delta)
-		velocity.y = minf(velocity.y, (DECKE - global_position.y) * 3.0)
+		velocity.y = minf(velocity.y, (float(KARTEN.k().decke) - global_position.y) * 3.0)
 		if not hoch:
 			# Losgelassen: sofort fallen
 			fliegt = false
@@ -1784,12 +1785,8 @@ func _physics_process(delta: float) -> void:
 		if hoch and velocity.y < 2.6 and flug_ruhe <= 0.0:
 			fliegt = true
 	hoch_vorher = hoch
-	# Unsichtbare Grenze rund um die Karte
-	for a in [0, 2]:
-		if global_position[a] < FELD_MIN[a]:
-			velocity[a] = maxf(velocity[a], 0.0)
-		elif global_position[a] > FELD_MAX[a]:
-			velocity[a] = minf(velocity[a], 0.0)
+	# Unsichtbare Grenze rund um die Karte (Rechteck oder Strassenrand, karten.gd)
+	KARTEN.grenze(self)
 
 	# --- Blickrichtung (das Modell schaut nach +Z)
 	var blick := richtung

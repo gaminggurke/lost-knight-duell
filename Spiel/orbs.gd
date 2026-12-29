@@ -12,8 +12,7 @@ const NEU_NACH := 6.0 # Sekunden, bis ein gesammelter Orb woanders neu erscheint
 const SCHADEN := 15
 const HOEHE := 1.0 # schwebt so hoch ueber dem Boden
 const ABSTAND := 6.0 # Mindestabstand zur Spielerin und zu anderen Orbs beim Erscheinen
-const FELD_MIN := Vector3(-5, 0, -41)
-const FELD_MAX := Vector3(34, 0, 20.5)
+const KARTEN := preload("res://karten.gd") # Spielfeld der aktiven Karte
 const FARBEN := {"gold": Color(1.0, 0.70, 0.20), "violett": Color(0.66, 0.28, 1.0)}
 
 const HUELLE := """shader_type spatial;
@@ -153,13 +152,16 @@ func _process(delta: float) -> void:
 func _platz(s: Node):
 	var raum := get_world_3d().direct_space_state
 	for versuch in 10:
-		var x := randf_range(FELD_MIN.x + 1.0, FELD_MAX.x - 1.0)
-		var z := randf_range(FELD_MIN.z + 1.0, FELD_MAX.z - 1.0)
+		var zp := KARTEN.zufall()
+		if KARTEN.zum_rand(zp) < 0.8:
+			continue
+		var x := zp.x
+		var z := zp.z
 		var q := PhysicsRayQueryParameters3D.create(Vector3(x, 30.0, z), Vector3(x, -6.0, z), 1)
 		if s is CollisionObject3D:
 			q.exclude = [s.get_rid()]
 		var h := raum.intersect_ray(q)
-		if h.is_empty() or h.normal.y < 0.85 or h.position.y < -0.5 or h.position.y > 12.0:
+		if h.is_empty() or h.normal.y < 0.85 or h.position.y < -0.5 or h.position.y > float(KARTEN.k().orb_hoehe):
 			continue
 		var p: Vector3 = h.position
 		# Platz fuer den Orb: keine Wand direkt daneben

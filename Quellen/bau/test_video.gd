@@ -91,6 +91,7 @@ func run() -> void:
 		ablauf = "fall"
 	if "tief" in args:
 		tief = 0.5
+	load("res://karten.gd").fest = "ruinen" # Tests laufen auf der ersten Karte
 	change_scene_to_file("res://main.tscn")
 	await warte(3.0)
 	m = root.get_node("Main")
