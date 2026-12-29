@@ -117,6 +117,10 @@ nb=[list(s) for s in nb]
 # im Schoss nicht abformen (dort hatte die alte Figur unter dem Body Details): Abstand nur von aussen her verteilt
 SCH=(np.abs(PU[vi,0]-.005)<.075)&(PU[vi,2]>.76)&(PU[vi,2]<1.0)&(PU[vi,1]<cH[1]+.03)
 off[SCH]=np.nan
+# Pofalte: dort traf der Strahl die gegenueberliegende Backe bzw. Reste der alten Kleidung (Knubbel). Abstand nur von den Backen her
+XC=float(ao.data.bones['thighR'].head_local.x+ao.data.bones['thighL'].head_local.x)/2
+SPO=(np.abs(PU[vi,0]-XC)<.045)&(PU[vi,2]>.78)&(PU[vi,2]<1.07)&(PU[vi,1]>cH[1]+.0)
+off[SPO]=np.nan; print('UL Pofalte frei',int(SPO.sum()),'Mitte x',round(XC,3))
 fest=~np.isnan(off); print('UL Schoss frei',int(SCH.sum()),'Abstand gefunden',int(fest.sum()),'von',len(vi),'mm',np.round(np.nanpercentile(off,[0,5,50,95,100])*1000,1))
 o_=np.where(fest,off,np.nanmedian(off))
 for _ in range(300): o_=np.where(fest,off,np.array([np.mean(o_[n]) if n else o_[k] for k,n in enumerate(nb)]))
@@ -131,6 +135,25 @@ for _ in range(40):
     o_=np.where(fest_w>.5,np.maximum(m_,off_f:=np.where(fest,off,m_)),m_)*1.0
 o_=fest_w*np.maximum(o_,np.where(fest,off,o_))+(1-fest_w)*o_
 PF=PU[vi]-NU[vi]*o_[:,None]
+# Pofalte: der Streifen/Knubbel in der Falte (Reste der alten Form) wird glatt gezogen, dann eine schlichte, weiche Falte eingeformt.
+# Das Becken steht im Ruhezustand etwas gedreht: die Falte liegt von PC aus unter dem Winkel PW (gemessen an der Daemonin).
+PC=np.array([.005,-.1325]); PW=np.radians(-21); eL=np.array([np.cos(PW),-np.sin(PW)]); eB=np.array([np.sin(PW),np.cos(PW)])
+def pofalte(Q):
+    u=(Q[:,:2]-PC)@eL; v=(Q[:,:2]-PC)@eB; return u,v
+u_,v_=pofalte(PF)
+wP=ss((.055-np.abs(u_))/.03)*ss((PF[:,2]-.80)/.04)*ss((1.09-PF[:,2])/.03)*ss((v_+.04)/.03)
+for _ in range(60):
+    L=np.array([PF[n].mean(0) if n else PF[k] for k,n in enumerate(nb)]); PF=PF+(L-PF)*(.6*wP)[:,None]
+    L=np.array([PF[n].mean(0) if n else PF[k] for k,n in enumerate(nb)]); PF=PF+(L-PF)*(-.62*wP)[:,None]
+for _ in range(15):
+    L=np.array([PF[n].mean(0) if n else PF[k] for k,n in enumerate(nb)]); PF=PF+(L-PF)*(.5*wP)[:,None]
+u_,v_=pofalte(PF)
+gz=ss((PF[:,2]-.875)/.04)*ss((1.075-PF[:,2])/.06)
+d_=.024*np.exp(-(u_/.013)**2)*gz*ss((v_-.05)/.03)
+PF=PF.copy(); PF[:,0]-=d_*eB[0]; PF[:,1]-=d_*eB[1]
+for _ in range(4):
+    L=np.array([PF[n].mean(0) if n else PF[k] for k,n in enumerate(nb)]); PF=PF+(L-PF)*(.4*wP)[:,None]
+print('UL Pofalte: Punkte',int((wP>.01).sum()),'tiefste Falte mm',round(float(d_.max())*1000,1))
 # Schoss vorne: keine Rinne (abgeformte Naht des alten Bodys), Flaeche dort glatt ziehen
 QF=PF.copy(); ws_=ss((.06-np.abs(QF[:,0]-.005))/.03)*ss((QF[:,2]-.80)/.03)*ss((1.0-QF[:,2])/.04)*ss(((cH[1]-.02)-QF[:,1])/.03)
 for _ in range(30):
@@ -161,6 +184,15 @@ for k,j in enumerate(vi):
         w={g:(1-a)*w.get(g,0)+a*wd.get(g,0) for g in set(w)|set(wd)}
     gs=sorted(((x,g) for g,x in w.items() if x>1e-4),reverse=True)[:4]; s=sum(x for x,_ in gs) or 1
     GW.append({g:x/s for x,g in gs})
+# in der Pofalte die Gewichte beider Backen weich mischen (sonst Knubbel beim Laufen, wenn ein Oberschenkel die Falte zieht)
+GG=sorted({g for w in GW for g in w}); gi_={g:i for i,g in enumerate(GG)}; WM=np.zeros((len(GW),len(GG)))
+for k,w in enumerate(GW):
+    for g,x in w.items(): WM[k,gi_[g]]=x
+u_,v_=pofalte(PF)
+wW=np.clip(1.5*ss((.06-np.abs(u_))/.03)*ss((PF[:,2]-.78)/.04)*ss((1.09-PF[:,2])/.03)*ss((v_+.08)/.03),0,1)
+for _ in range(40): WM=WM+(np.array([WM[n].mean(0) if n else WM[k] for k,n in enumerate(nb)])-WM)*(.6*wW)[:,None]
+for k in np.nonzero(wW>.01)[0]:
+    o=np.argsort(-WM[k])[:4]; s=WM[k,o].sum() or 1; GW[k]={GG[i]:WM[k,i]/s for i in o if WM[k,i]>1e-4}
 # ---------------------------------------------------------------- 4. ins Netz der Daemonin, Material Haut_Ult
 mh=bpy.data.materials['Haut_Ult']
 if mh.name not in [m.name for m in me.materials if m]: me.materials.append(mh)
