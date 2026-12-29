@@ -318,7 +318,7 @@ func _los() -> void:
 	_puppe_neu()
 	# Training: Orbs sammeln laedt die Ult, die andere Kaempferin laeuft als Uebungsgegner herum
 	var gold: bool = $Spielerin.orb_farbe() == "gold"
-	hud.melden("Training", "Sammle 5 %s Orbs für die Ult. %s Orbs verletzen dich. Der Übungsgegner läuft in der Nähe herum." % (["goldene", "Violette"] if gold else ["violette", "Goldene"]))
+	hud.melden("Training", "Sammle 5 %s Orbs für die Ult. %s Orbs verletzen dich. Der Übungsgegner greift an, nutzt E und blockt." % (["goldene", "Violette"] if gold else ["violette", "Goldene"]))
 	if erster_start:
 		erster_start = false
 		_hinweis()

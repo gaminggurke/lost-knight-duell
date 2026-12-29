@@ -1550,6 +1550,12 @@ func neu_anfangen() -> void:
 	schutz = 2.0
 	treffer_schutz = 0.0
 	block_pause = 0.0
+	puppe_block = 0.0
+	puppe_folge = 0
+	puppe_pause = 1.5
+	puppe_seite = 0.0
+	puppe_sprung = 0.0
+	puppe_flug = false
 	velocity = Vector3.ZERO
 	fliegt = false
 	flug_rest = FLUGZEIT
@@ -1660,6 +1666,164 @@ func _puppe_weg(delta: float) -> Vector3:
 		return Vector3.ZERO
 	return r
 
+# ---------------------------------------------------------------- Uebungsgegner im Kampf: verfolgt die Spielerin,
+# schlaegt Hiebfolgen, setzt die E-Attacke ein und blockt manche Hiebe. Sieht sie niemanden, laeuft sie herum.
+const PUPPE_SICHT := 30.0 # so weit sieht sie die Spielerin
+const PUPPE_BLOCKEN := 0.6 # Anteil der Hiebe, die sie mit dem Schild abfaengt
+var puppe_block := 0.0 # so lange haelt sie den Schild noch oben
+var puppe_reaktion := -1.0 # Zeit bis zur Antwort auf einen Hieb der Spielerin
+var puppe_hieb_alt := 0.0
+var puppe_e_alt := 0.0
+var puppe_pause := 1.0 # Atempause zwischen ihren Hiebfolgen
+var puppe_folge := 0 # so viele Hiebe dieser Folge kommen noch
+var puppe_hoch := false # haelt "Leertaste": springen und fliegen
+var puppe_sprung := 0.0 # so lange haelt sie die Leertaste noch (Graben, Mauer, Stufe)
+var puppe_takt := 1.0 # Pruefzeitraum: kommt sie beim Verfolgen naeher?
+var puppe_abstand_alt := 0.0 # Abstand zu Beginn des Zeitraums
+var puppe_ziel_alt := Vector3.ZERO # wo die Spielerin zu Beginn stand
+var puppe_seite := 0.0 # so lange weicht sie noch seitlich aus
+var puppe_seite_r := 1.0
+var puppe_flug := false # sie fliegt gerade gezielt (hoch zur Spielerin oder ueber einen Graben)
+
+func _puppe_gegnerin():
+	var s = get_parent().get_node_or_null("Spielerin")
+	if s == null or s == self or not s.steuerbar or not s.lebt() or not s.sichtbar() or s.im_finisher:
+		return null
+	if s.global_position.distance_to(global_position) > PUPPE_SICHT:
+		return null
+	return s
+
+func _puppe_kampf(delta: float) -> Vector3:
+	puppe_block = maxf(0.0, puppe_block - delta)
+	puppe_pause = maxf(0.0, puppe_pause - delta)
+	puppe_sprung = maxf(0.0, puppe_sprung - delta)
+	puppe_hoch = puppe_sprung > 0.0
+	var s = _puppe_gegnerin()
+	if s == null:
+		puppe_folge = 0
+		return _puppe_weg(delta)
+	puppe_rennt = maxf(0.0, puppe_rennt - delta)
+	var d: Vector3 = s.global_position - global_position
+	var flach := Vector3(d.x, 0, d.z)
+	var weit := flach.length()
+	if weit > 0.05:
+		kamera_yaw = atan2(-d.x, -d.z) # sie schaut zur Spielerin (Hiebe, E und Schild zielen dorthin)
+	# Schild: auf jeden neuen Hieb oder eine E-Attacke in der Naehe antwortet sie nach kurzer Zeit, oft mit Block
+	var sa: float = s.angriff_zeit
+	var se: float = s.spezial_zeit
+	if (sa > 0.0 and (puppe_hieb_alt <= 0.0 or sa < puppe_hieb_alt) and weit < 4.0) or (se > 0.0 and puppe_e_alt <= 0.0 and weit < 9.0):
+		puppe_reaktion = randf_range(0.06, 0.14)
+	puppe_hieb_alt = sa
+	puppe_e_alt = se
+	if puppe_reaktion >= 0.0:
+		puppe_reaktion -= delta
+		# Blocken geht auch, solange ihr eigener Hieb noch ausholt (dann bricht sie ihn ab)
+		if puppe_reaktion < 0.0 and (angriff_zeit <= 0.0 or angriff_zeit < float(hieb.von) - 0.06) and block_pause <= 0.0 \
+				and randf() < (0.6 if se > 0.0 else PUPPE_BLOCKEN):
+			if angriff_zeit > 0.0:
+				for k in [1, 2, 3]:
+					baum.set("parameters/attack%d/request" % k, AnimationNodeOneShot.ONE_SHOT_REQUEST_FADE_OUT)
+				angriff_zeit = 0.0
+				vorgemerkt = false
+				puppe_folge = 0
+			puppe_block = randf_range(0.45, 0.85)
+	if puppe_block > 0.0:
+		return Vector3.ZERO
+	# Fliegen: hoch zur Spielerin (Dach, Mauer), nur wenn sie dort steht, nicht einer Fliegenden hinterher.
+	# In der Luft haelt sie die Fluegel offen, bis sie hoch genug ueber festem Boden ist; faellt sie in einen Graben,
+	# fliegt sie wieder heraus.
+	if boden and puppe_sprung <= 0.0:
+		puppe_flug = false
+	if flug_ruhe <= 0.0:
+		if (boden and s.boden and d.y > 1.4 and weit < 14.0) or puppe_sprung > 0.0:
+			puppe_flug = true
+			puppe_hoch = true
+		elif not boden and (puppe_flug or velocity.y < -1.0):
+			var unten := strahl(global_position + Vector3.UP * 0.3, global_position + Vector3.DOWN * 3.0)
+			if d.y > 0.3 or unten.is_empty(): # hoeher hinauf, oder unter ihr ist kein Boden
+				puppe_flug = true
+				puppe_hoch = true
+	# (in der Luft unter ihr: weiter hinauf statt eines Sturzhiebs ins Leere)
+	if weit > 1.7 or absf(d.y) > 1.6 or (not boden and d.y > 0.4):
+		puppe_rennt = 0.3 if weit > 3.5 else 0.0
+		# E-Attacke aus mittlerer Entfernung (die Abklingzeit bremst sie wie die Spielerin)
+		if spezial_pause <= 0.0 and boden and weit > 3.0 and weit < 9.0 and absf(d.y) < 1.2 and randf() < delta * 0.7:
+			besondere_attacke()
+			return Vector3.ZERO
+		var richtung := flach / maxf(weit, 0.001)
+		# Unter einem Dachvorsprung: erst ein Stueck zurueck, dann weiter hinauf
+		if not boden and puppe_hoch and d.y > 1.0 and not strahl(global_position + Vector3.UP * 1.6, global_position + Vector3.UP * 2.6).is_empty():
+			return -richtung
+		# Kommt sie eine Sekunde lang nicht naeher, obwohl die Spielerin stillsteht (Saeule, Mauer, Graben),
+		# geht sie seitlich um das Hindernis herum oder springt
+		puppe_takt -= delta
+		if puppe_takt <= 0.0:
+			if boden and puppe_abstand_alt - weit < 0.5 and s.global_position.distance_to(puppe_ziel_alt) < 1.0:
+				if flug_ruhe <= 0.0 and randf() < 0.4 and _puppe_landeplatz(richtung):
+					puppe_sprung = 0.35
+					puppe_hoch = true
+				else:
+					puppe_seite = 1.0
+					var links := _puppe_schritt(richtung.rotated(Vector3.UP, 1.2), 0.0) != Vector3.ZERO
+					var rechts := _puppe_schritt(richtung.rotated(Vector3.UP, -1.2), 0.0) != Vector3.ZERO
+					puppe_seite_r = (1.0 if links else -1.0) if links != rechts else -puppe_seite_r
+			puppe_takt = 1.0
+			puppe_abstand_alt = weit
+			puppe_ziel_alt = s.global_position
+		if puppe_sprung > 0.0:
+			return richtung
+		if puppe_seite > 0.0:
+			puppe_seite -= delta
+			var seite := _puppe_schritt(richtung.rotated(Vector3.UP, 1.2 * puppe_seite_r), 0.0)
+			if seite != Vector3.ZERO:
+				return seite
+		return _puppe_schritt(richtung, d.y)
+	# Nah dran: Hiebfolgen von 1 bis 3 Hieben, dazwischen kurz Luft holen
+	if puppe_pause <= 0.0:
+		if angriff_zeit <= 0.0:
+			if puppe_folge <= 0:
+				puppe_folge = randi_range(1, 3)
+			angreifen()
+			puppe_folge -= 1
+		elif angriff_zeit > 0.15 and puppe_folge > 0 and not vorgemerkt:
+			angreifen() # naechster Hieb der Folge (vorgemerkt)
+			puppe_folge -= 1
+		if puppe_folge <= 0 and angriff_zeit > 0.0:
+			puppe_pause = randf_range(0.8, 1.7)
+	return Vector3.ZERO
+
+## Liegt in Richtung r in 1,5 bis 4 m fester Boden (kein Abgrund, nicht viel tiefer)? Dann lohnt ein Sprung.
+func _puppe_landeplatz(r: Vector3) -> bool:
+	for weit: float in [1.5, 2.5, 3.5, 4.0]:
+		var o := global_position + r * weit + Vector3.UP * 3.0
+		var h := strahl(o, o + Vector3.DOWN * 6.0)
+		if not h.is_empty() and h.position.y > -6.0 and h.position.y > global_position.y - 2.5:
+			return true
+	return false
+
+## Ein Schritt Richtung r: an Waenden seitlich vorbei, an Kanten nur hinunter, wenn unten Boden ist und die Spielerin
+## tiefer steht. In der Luft ohne Pruefung.
+func _puppe_schritt(r: Vector3, hoehe: float) -> Vector3:
+	for winkel: float in [0.0, 0.7, -0.7, 1.4, -1.4]:
+		var w := r.rotated(Vector3.UP, winkel)
+		var quer := Vector3(-w.z, 0, w.x) * 0.24
+		var frei := true
+		for o: Vector3 in [Vector3.ZERO, quer, -quer]:
+			var a := global_position + Vector3.UP * 0.9 + o
+			if not strahl(a, a + w * 0.8).is_empty():
+				frei = false
+				break
+		if not frei:
+			continue
+		if not boden:
+			return w # in der Luft nur um Hindernisse herum
+		var o := global_position + w * 0.9 + Vector3.UP * 0.7
+		if strahl(o, o + Vector3.DOWN * 2.5).is_empty():
+			var tief := strahl(o, o + Vector3.DOWN * 20.0)
+			if hoehe > -1.5 or tief.is_empty() or tief.position.y < -6.0:
+				continue
+		return w
+	return r if not boden else Vector3.ZERO
 func _taste(k: Key) -> float:
 	return 1.0 if Input.is_physical_key_pressed(k) else 0.0
 
@@ -1697,7 +1861,7 @@ func _physics_process(delta: float) -> void:
 	if not lebt() or not steuerbar:
 		ein = Vector3.ZERO
 	if puppe and lebt():
-		ein = _puppe_weg(delta)
+		ein = _puppe_kampf(delta)
 	if power_zeit > 0.0:
 		power_zeit -= delta
 		if power_zeit <= 0.0:
@@ -1733,9 +1897,9 @@ func _physics_process(delta: float) -> void:
 		_grenzen()
 		return
 	var richtung := ein if puppe else ein.rotated(Vector3.UP, kamera_yaw)
-	var hoch := lebt() and steuerbar and Input.is_physical_key_pressed(KEY_SPACE)
-	blockt = lebt() and steuerbar and power_zeit <= 0.0 and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) and block_pause <= 0.0 and angriff_zeit <= 0.0 \
-		and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+	var hoch := lebt() and ((steuerbar and Input.is_physical_key_pressed(KEY_SPACE)) or (puppe and puppe_hoch))
+	var will_blocken := puppe_block > 0.0 if puppe else (steuerbar and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED)
+	blockt = lebt() and will_blocken and power_zeit <= 0.0 and block_pause <= 0.0 and angriff_zeit <= 0.0
 	block_kraft = move_toward(block_kraft, 1.0 if blockt else 0.0, delta * (9.0 if blockt else 6.0))
 	baum.set("parameters/block/blend_amount", smoothstep(0.0, 1.0, block_kraft))
 
@@ -1977,7 +2141,7 @@ func _process(delta: float) -> void:
 ## Wen diese Figur angreifen kann. Die Netz-Gegnerin zielt nur zum Ansehen auf die eigene Spielerin
 ## (Pfeile der Ult, Lichtstaebe): Schaden teilt ihre echte Figur auf der anderen Seite aus.
 func gegner_liste() -> Array:
-	if netz:
+	if netz or puppe: # Netz-Gegnerin und Uebungsgegner kaempfen gegen die Spielerin
 		var s := get_parent().get_node_or_null("Spielerin")
 		return [s] if s else []
 	return get_tree().get_nodes_in_group("gegner")
