@@ -12,7 +12,7 @@ signal beitritt             # Beitritt ueber Steam-Einladung oder Freundesliste 
 
 const SPIELERIN := preload("res://spielerin.gd")
 const KARTEN := preload("res://karten.gd")
-const VERSION := 2                        # beide Seiten muessen dieselbe Fassung haben (2: Kartenwahl)
+const VERSION := 3                        # beide Seiten muessen dieselbe Fassung haben (2: Kartenwahl, 3: Daecher und Abgrund)
 const KENNZEICHEN := "lost_knight_duell"  # damit fremde Spacewar-Lobbys nicht passen
 const APP_ID := 480                       # Spacewar, kostenlose Test-App von Valve
 const PORT := 24680

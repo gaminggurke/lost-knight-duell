@@ -1,7 +1,9 @@
 extends RefCounted
 ## Karten zur Auswahl. Jede Karte bringt ihr Modell, ihr Licht und ihr Spielfeld mit; aktiv ist daten()[aktiv].
 ## Spielfeld: ein Rechteck (feld_min/feld_max, Ruinen) oder ein Vieleck in x/z (rand, Whitechapel: die Strasse
-## zwischen den Hausfassaden, aus Quellen/bau/karte2_bau.py). Aus dem Feld kommt niemand heraus, auch nicht im Flug.
+## zwischen den Hausfassaden, aus Quellen/bau/karte2_bau.py). Dort erscheinen Orbs, Adler und Uebungsgegner.
+## Die unsichtbare Grenze ist das Rechteck bzw. grenze_rand: bei Whitechapel die Hochebene (Strasse, Haeuser, Daecher)
+## plus grenze_weite Meter Luft. Hinter den Haeusern geht es in den Abgrund (Absturz wie auf den Ruinen).
 
 const FELD2 := preload("res://karte2_feld.gd")
 const REIHE := ["ruinen", "whitechapel"]
@@ -31,6 +33,8 @@ static func daten() -> Dictionary:
 				"startpunkte": [Vector3(8.0, 0.0, 60.0), Vector3(8.0, 0.0, 33.0)],
 				"puppe": [Vector3(0, 0, -7), Vector3(3, 0, -5), Vector3(-3, 0, -6), Vector3(0, 0, -10), Vector3(0, 0, 6), Vector3(0, 0, -4)],
 				"rand": PackedVector2Array(FELD2.RAND),
+				"plateau": PackedVector2Array(FELD2.PLATEAU), # Hochebene: darauf kann man stehen und kaempfen
+				"grenze_weite": 5.0, # so weit hinter den Haeusern liegt die unsichtbare Wand (in der Luft ueber dem Abgrund)
 				"decke": 20.0, "orb_hoehe": 1.6, "adler_hoehe": 2.0,
 				"adler_rand": 3.5, # die Gasse ist nur gut 13 m breit: nah an den Hauswaenden
 				"obergeschoss": false,
@@ -48,6 +52,13 @@ static func daten() -> Dictionary:
 					hi = hi.max(p)
 				d.feld_min = Vector3(lo.x, 0, lo.y)
 				d.feld_max = Vector3(hi.x, 0, hi.y)
+			if d.has("plateau"):
+				var beste := PackedVector2Array()
+				for g: PackedVector2Array in Geometry2D.offset_polygon(d.plateau, d.grenze_weite, Geometry2D.JOIN_ROUND):
+					if not Geometry2D.is_polygon_clockwise(g) or beste.is_empty():
+						if g.size() > beste.size():
+							beste = g
+				d.grenze_rand = beste
 	return _daten
 
 static func k() -> Dictionary:
@@ -91,7 +102,7 @@ static func zufall() -> Vector3:
 ## knapp innerhalb des Rands. Die Mauern selbst halten die Physik auf; die Grenze zaehlt vor allem ueber den Daechern.
 static func grenze(s: CharacterBody3D) -> void:
 	var d := k()
-	var r: PackedVector2Array = d.rand
+	var r: PackedVector2Array = d.get("grenze_rand", d.rand)
 	var p := s.global_position
 	if r.is_empty():
 		for a in [0, 2]:
@@ -128,6 +139,43 @@ static func grenze(s: CharacterBody3D) -> void:
 	s.velocity.x = v.x
 	s.velocity.z = v.y
 
+## Rettungssturz der E-Attacke ueber dem Abgrund von Whitechapel: Punkte (x/z) auf der Hochebene (Strasse, Dach,
+## Hof) je 1,2 m innerhalb des Rands, der naechste zuerst, dann alle 2 m am Rand entlang bis weite. spielerin.gd
+## nimmt den ersten, der frei zu sehen ist und nicht hoeher liegt. Ruinen: leer (dort wie bisher).
+static func rettungspunkte(p: Vector3, weite := 22.0) -> Array[Vector2]:
+	var r: PackedVector2Array = k().get("plateau", PackedVector2Array())
+	var aus: Array[Vector2] = []
+	if r.is_empty():
+		return aus
+	var q := Vector2(p.x, p.z)
+	if Geometry2D.is_point_in_polygon(q, r):
+		aus.append(q)
+		return aus
+	var rp := _naechster(q, r)
+	aus.append(rp + (rp - q).normalized() * 1.2)
+	var n := r.size()
+	for i in n:
+		var a := r[i]
+		var b := r[(i + 1) % n]
+		var l := a.distance_to(b)
+		if l < 0.01:
+			continue
+		var o := (b - a) / l
+		o = Vector2(-o.y, o.x)
+		for s in range(0, ceili(l / 2.0)):
+			var c := a.lerp(b, minf(s * 2.0 / l, 1.0))
+			if c.distance_to(q) > weite:
+				continue
+			var z := c + o * 1.2
+			if not Geometry2D.is_point_in_polygon(z, r):
+				z = c - o * 1.2
+			aus.append(z)
+	var erst := aus[0]
+	var rest := aus.slice(1)
+	rest.sort_custom(func(x: Vector2, y: Vector2) -> bool: return x.distance_squared_to(q) < y.distance_squared_to(q))
+	aus = [erst]
+	aus.append_array(rest.slice(0, 24))
+	return aus
 ## Passt die Kaempferin an diese Stelle, ohne in einer Mauer zu stecken?
 static func _frei(s: CharacterBody3D, wo: Vector3) -> bool:
 	for c in s.get_children():

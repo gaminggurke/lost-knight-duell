@@ -246,6 +246,83 @@ lampen = [g[0] / g[1] for g in kl if g[1] > 0.01]
 print('LAMPEN', len(lampen), [tuple(round(v, 1) for v in l) for l in lampen][:6])
 gd.append('## Koepfe der Strassenlaternen (Glas), dort leuchten die Gaslichter')
 gd.append('const LAMPEN: Array[Vector3] = [' + ', '.join('Vector3(%.2f, %.2f, %.2f)' % (l.x, l.z, -l.y) for l in lampen) + ']')
+# --- Hochebene: alles, worauf man stehen kann (Strasse, Haeuser, Daecher, Hoefe). Dahinter geht es in den Abgrund.
+# Raster 0,5 m ueber die ganze Karte: Strahl von oben trifft Geometrie (ohne Aussenboden, Zeppelin, Laub). Kleine Luecken
+# bis 1 m werden geschlossen, Loecher gefuellt. Rand als Vieleck PLATEAU; im Spiel liegt die Grenze ein paar Meter weiter draussen.
+alles = [o for o in sc.objects if o.type == 'MESH' and not re.match(r'(aussenboden|zeppelin|Leaves|baum-arbre|3td_Africa|DryWeeds|fgrass)', o.name)]
+TA = bvh(alles)
+lo = Vector((1e9, 1e9)); hi = Vector((-1e9, -1e9))
+for o in alles:
+    for c in o.bound_box:
+        w = o.matrix_world @ Vector(c); lo.x = min(lo.x, w.x); lo.y = min(lo.y, w.y); hi.x = max(hi.x, w.x); hi.y = max(hi.y, w.y)
+S2 = 0.5; PX0, PY0 = math.floor(lo.x) - 4.0, math.floor(lo.y) - 4.0
+pnx, pny = int((hi.x + 4.0 - PX0) / S2) + 1, int((hi.y + 4.0 - PY0) / S2) + 1
+pl = np.zeros((pny, pnx), bool)
+for j in range(pny):
+    for i in range(pnx):
+        h = TA.ray_cast(Vector((PX0 + (i + .5) * S2, PY0 + (j + .5) * S2, 80.0)), Vector((0, 0, -1)), 120.0)
+        if h[0] is not None and h[0].z > -1.0: pl[j, i] = True
+print('PLATEAU Raster', pnx, 'x', pny, 'belegt', int(pl.sum()), 'Bereich', tuple(round(v, 1) for v in lo), tuple(round(v, 1) for v in hi))
+def wachsen(f, n, rein):
+    for _ in range(n):
+        w = f.copy()
+        if rein:
+            w[1:, :] |= f[:-1, :]; w[:-1, :] |= f[1:, :]; w[:, 1:] |= f[:, :-1]; w[:, :-1] |= f[:, 1:]
+        else:
+            w[1:, :] &= f[:-1, :]; w[:-1, :] &= f[1:, :]; w[:, 1:] &= f[:, :-1]; w[:, :-1] &= f[:, 1:]
+        f = w
+    return f
+pl = wachsen(wachsen(pl, 2, True), 2, False)
+def teile(f):
+    lb = np.zeros(f.shape, int); k = 0; gr = {}
+    H, W = f.shape
+    for j in range(H):
+        for i in range(W):
+            if f[j, i] and not lb[j, i]:
+                k += 1; q = deque([(j, i)]); lb[j, i] = k; n = 0
+                while q:
+                    a, b = q.popleft(); n += 1
+                    for da, db in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                        c, d = a + da, b + db
+                        if 0 <= c < H and 0 <= d < W and f[c, d] and not lb[c, d]: lb[c, d] = k; q.append((c, d))
+                gr[k] = n
+    return lb, gr
+lb, gr = teile(pl)
+pl = lb == max(gr, key=gr.get)
+lb, gr = teile(~pl) # Loecher fuellen: alles Freie, das nicht mit dem Rand verbunden ist
+for k in gr:
+    m = lb == k
+    if not (m[0, :].any() or m[-1, :].any() or m[:, 0].any() or m[:, -1].any()): pl |= m
+def umriss(f, x0, y0, s, eps):
+    H, W = f.shape; kn = {}
+    def ka(a, b): kn.setdefault(a, []).append(b)
+    for j in range(H):
+        for i in range(W):
+            if not f[j, i]: continue
+            if j == 0 or not f[j - 1, i]: ka((i, j), (i + 1, j))
+            if i == W - 1 or not f[j, i + 1]: ka((i + 1, j), (i + 1, j + 1))
+            if j == H - 1 or not f[j + 1, i]: ka((i + 1, j + 1), (i, j + 1))
+            if i == 0 or not f[j, i - 1]: ka((i, j + 1), (i, j))
+    sl = []
+    while kn:
+        s0 = next(iter(kn)); p = s0; L = []
+        while True:
+            L.append(p); n = kn[p].pop()
+            if not kn[p]: del kn[p]
+            p = n
+            if p == s0: break
+        sl.append(L)
+    au = max(sl, key=lambda L: abs(flaeche(L)))
+    ps = [(x0 + a * s, y0 + b * s) for a, b in au]
+    k2 = int(np.argmax([math.dist(ps[0], p) for p in ps]))
+    return rdp(ps[:k2 + 1], eps)[:-1] + rdp(ps[k2:] + [ps[0]], eps)[:-1], abs(flaeche(au)) * s * s
+plateau, pfl = umriss(pl, PX0, PY0, S2, 0.35)
+print('PLATEAU Vieleck', len(plateau), 'Punkte, Flaeche', round(pfl), 'm2')
+gd.append('## Hochebene: Strasse, Haeuser und Daecher (Godot x, z). Dahinter liegt der Abgrund; die Grenze liegt etwas weiter draussen.')
+gd.append('const PLATEAU: Array[Vector2] = [' + ', '.join('Vector2(%.2f, %.2f)' % (x, -y) for x, y in plateau) + ']')
+pbild = np.where(pl, 255, 0).astype(np.uint8)[::-1]
+with open(os.path.join(WORK, 'karte2_plateau.pgm'), 'wb') as h: h.write(b'P5 %d %d 255\n' % (pnx, pny)); h.write(pbild.tobytes())
+with open(os.path.join(WORK, 'karte2_plateau.txt'), 'w') as h: h.write('%f %f %f\n' % (PX0, PY0, S2))
 open(os.path.join(SPIEL, 'karte2_feld.gd'), 'w').write('\n'.join(gd) + '\n')
 np.save(os.path.join(WORK, 'karte2_feld.npy'), feld)
 bild = (np.where(feld, 255, np.where(lab > 0, 110, 0))).astype(np.uint8)[::-1]

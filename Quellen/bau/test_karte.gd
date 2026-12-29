@@ -88,6 +88,12 @@ func run() -> void:
 			"flug": [Vector3(14, 19, 30), Vector3(60, 8, -20)],
 			"zeppelin": [Vector3(20, 15, 10), Vector3(244, 202, -258)],
 			"zeppelin_nah": [Vector3(200, 190, -190), Vector3(244, 202, -258)],
+			"dach_west": [Vector3(-2.5, 11.5, 4), Vector3(-20, -25, 10)],
+			"dach_kampf": [Vector3(4, 14, -8), Vector3(-1, 9, 12)],
+			"dach_blick": [Vector3(1, 13, 0), Vector3(-60, 2, -10)],
+			"schlucht": [Vector3(-14, -6, 22), Vector3(0, 6, 18)],
+			"rand_aussen": [Vector3(-38, 22, 22), Vector3(8, 0, 18)],
+			"ost_aussen": [Vector3(62, 16, -4), Vector3(35, 2, -6)],
 		}
 	else:
 		punkte = {"start": [Vector3(0, 1.8, 6), Vector3(0, 1.5, -20)], "hoch": [Vector3(10, 22, 20), Vector3(5, 0, -10)],

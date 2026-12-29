@@ -591,11 +591,22 @@ func besondere_attacke() -> void:
 			sturz = true
 			sturz_ziel = unten.position
 		else:
-			var q := NavigationServer3D.map_get_closest_point(get_world_3d().navigation_map, global_position + Vector3.DOWN * 2.0)
-			var h := strahl(global_position + Vector3.UP * 0.9, q + Vector3.UP * 0.3)
-			if h.is_empty() and q.distance_to(global_position) < 22.0:
-				sturz = true
-				sturz_ziel = q
+			var kand: Array[Vector2] = KARTEN.rettungspunkte(global_position) # Whitechapel: Hochebene
+			if kand.is_empty(): # Ruinen: wie bisher zum naechsten Punkt des Navigationsnetzes
+				var q := NavigationServer3D.map_get_closest_point(get_world_3d().navigation_map, global_position + Vector3.DOWN * 2.0)
+				var h := strahl(global_position + Vector3.UP * 0.9, q + Vector3.UP * 0.3)
+				if h.is_empty() and q.distance_to(global_position) < 22.0:
+					sturz = true
+					sturz_ziel = q
+			for z: Vector2 in kand:
+				var oben := strahl(Vector3(z.x, maxf(global_position.y + 12.0, 30.0), z.y), Vector3(z.x, -6.0, z.y))
+				if oben.is_empty():
+					continue
+				var q: Vector3 = oben.position
+				if q.y < global_position.y + 1.0 and q.distance_to(global_position) < 22.0 and strahl(global_position + Vector3.UP * 0.9, q + Vector3.UP * 0.3).is_empty():
+					sturz = true
+					sturz_ziel = q
+					break
 	baum.set("parameters/%s/request" % ("sturz" if sturz else "spezial"), AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
 	_melde("e", [sturz])
 
