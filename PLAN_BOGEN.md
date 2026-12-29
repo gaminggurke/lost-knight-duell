@@ -1,0 +1,233 @@
+# Plan: Zwei Bogenschützinnen für Lost Knight Duell
+
+Stand: 29.12.2026 spät abends. **Der Nutzer hat den Plan freigegeben** („das passt so, lege jetzt mit dem großen Projekt los“). Der Bau läuft, Arbeitsstand siehe Abschnitt 13. Diese Datei ist die Übergabe: nach einem Limit oder einer neuen Sitzung hier weitermachen.
+
+## 1. Die beiden Figuren
+
+| | **Frostschützin** (intern `frost`) | **Flammenschützin** (intern `flamme`) |
+|---|---|---|
+| Quelle (nur lesen, nie ändern) | `~/Downloads/Figur Bogen1/source/w2-01_sf.glb` | `~/Downloads/Figur Bogen2/source/w3-09_sf.glb` |
+| Aussehen (laut Textur) | weiße Seide mit Gold-Wolken, hellblaue durchscheinende Seide, schwebende Seidenbänder, Goldschmuck im Haar mit roten Quasten, violette Augen | weißes Oberteil mit weiten Ärmeln und roten Kanten, schwarzes Mieder mit Gold-Kirschblüten, roter Faltenrock, schwarzes Haar, rote Augen |
+| Eigene Farbe (Effekte, Orbs) | Eisblau | Feuerrot |
+| X | Eispfeil (friert ein) | Feuerpfeil (brennt 10 s) |
+| Fliegt mit | Seidenbändern und Ärmeln, Arme ausgebreitet | weiten Ärmeln und roten Bändern, Arme ausgebreitet |
+
+- Beide Dateien: ein einziges Netz (522.133 bzw. 532.449 Punkte, ca. 1 Mio. Dreiecke), **kein Skelett, keine Animation**. Es sind Tripo-KI-Modelle wie Ritterin und Dämonin. Texturen: Color, NormalGL, ORM, je 2048².
+- Um beide Figuren schweben viele lose Teile (Blütenblätter, Bänder). Diese werden entfernt und im Spiel als Teilcheneffekt ersetzt.
+- Beide sind erwachsene Frauen. Proportionen bleiben erwachsen.
+- Namen sind ein Vorschlag (Nutzer kann sie ändern).
+
+## 2. Entwürfe (Bilder)
+Nutzer-Entscheidung 29.12.: **Weg 3, keine Bilder vom Bilddienst.** Stattdessen macht der erste Bauschritt (basis) echte Bilder beider Modelle (vorn, seitlich, hinten), nur wenn der Nutzer gerade nicht spielt. Der Nutzer gibt sie frei. Erst danach geht es bei den Modellen mit Teilen, Skelett usw. weiter. Der Spielcode (Abschnitt 7) läuft unabhängig davon weiter.
+Die alten Aufträge stehen noch in `bild_auftraege.json`, falls später doch Bilder gewünscht sind.
+## 3. Steuerung
+
+| Taste | Schwertkämpferinnen (bleibt) | Bogenschützinnen (neu) |
+|---|---|---|
+| Linksklick | Hieb, in der Luft Sturzhieb | halten = Bogen spannen, loslassen = Schuss (auch im Flug) |
+| Rechtsklick | Schild | Zielen: Kamera über die rechte Schulter, engerer Blick, langsames Gehen. Kein Schild. |
+| E | Vorstoß und Drehung | Dash weg, dreimal hintereinander |
+| Q | Ult Pfeilregen | Ult Goldpfeil (zweiter Skin) |
+| X | Power-up bzw. unsichtbar | Eispfeil bzw. Feuerpfeil |
+| Leertaste | springen, fliegen mit Flügeln | springen, fliegen mit dem Gewand |
+| F / Y | Adler holen / angreifen lassen | gleich |
+
+Fadenkreuz: nur bei den Bogenschützinnen, in der Bildmitte. Der Pfeil fliegt von der Sehne genau zu dem Punkt, auf den die Bildmitte zeigt (`_kamera_ziel()` gibt es schon).
+
+## 4. Fähigkeiten im Detail
+
+### 4.1 Normale Pfeile (Linksklick)
+- Spannen bis 0,6 s. Kurz geklickt = schwacher, langsamer Pfeil. Voll gespannt = stark und schnell. Dazwischen stufenlos.
+- Nach jedem Schuss 0,25 s Nachlegen: ein neuer Pfeil entsteht aus Licht in ihrer Hand (kein Köcher nötig).
+- Flug: voll 55 m/s, schwach 30 m/s, leichte Schwerkraft (Bogen erst auf große Entfernung sichtbar), nach 90 m weg.
+- **Kopftreffer**: eigene Trefferkugel am Knochen `head`. Goldenes Trefferzeichen im Fadenkreuz und eigener Ton. Körpertreffer: weißes Trefferzeichen.
+- Pfeile bleiben 8 s in Wänden und Boden stecken, 3 s an der Getroffenen (am Knochen).
+- Jeder Treffer lädt X (wie die Hiebe bei den Schwertkämpferinnen).
+
+### 4.2 E: Dash
+- E drücken = Dash 1. Innerhalb von 3 s gehen noch Dash 2 und 3. Danach (oder nach den 3 s) lädt E wieder 25 s, genau wie bei den Schwertkämpferinnen.
+- Richtung: die gedrückte Laufrichtung (WASD, zur Kamera), ohne Taste nach hinten. Weite 5,5 m in 0,2 s. Wände bremsen. In der Luft waagerecht, kostet keine Flugzeit.
+- Während jedes Dashes 0,25 s unverwundbar (auch gegen Adler und E).
+- Animation: tief über den Boden gleiten (zurück), Seitwärtsdreher (links/rechts), Gleitsprung (vor). Der dritte Dash nach hinten ist ein Salto rückwärts. Dabei durchscheinende Nachbilder in ihrer Farbe. Frostschützin: Frostglitzer und Schneeflocken. Flammenschützin: Glut und Kirschblütenblätter. Stoff und Haare wehen nach.
+- HUD: drei Punkte im E-Feld.
+
+### 4.3 Q: Goldpfeil (Ult, zweiter Skin)
+Lädt sich wie bisher mit 5 Orbs der eigenen Farbe.
+1. 0,0–0,5 s: Sie schwebt 0,6 m nach oben und hält den Bogen vor sich.
+2. 0,5–1,1 s: Die Kleidung zerspringt (Frostschützin: blaue Seidenfetzen und Eiskristalle, Flammenschützin: rote Blütenblätter und Glut). Darunter der zweite Skin. Die schwebenden Bänder bleiben.
+3. 1,1–2,6 s: Goldener Staub strömt aus ihrer Brust (von `brustL`/`brustR`) in den Pfeil. Die Aura des Pfeils wird immer größer und heller, der Ton schwillt an.
+4. 2,6–5,0 s: Zielen. Das Fadenkreuz wird zu einem goldenen Ring, der auf die Gegnerin einrastet, wenn sie frei zu sehen ist (bis 60 m). Linksklick = Schuss. Ohne Klick geht der Pfeil bei 5,0 s von selbst los.
+5. Danach 0,6 s Nachleuchten. Die Kleidung setzt sich aus Licht wieder zusammen, sie landet.
+
+- Während der ganzen Ult ist sie angreifbar (kein Schutz, kein Block, kein Dash). Stirbt sie vorher, verfällt der Pfeil.
+- Goldpfeil: 40 m/s, folgt der Gegnerin, kann **nicht geblockt** werden, 100 Schaden.
+- Er geht **nicht durch Wände**. Ist die Gegnerin hinter einer Mauer oder einem Haus (auch fliegend dahinter), bleibt er dort stecken (goldene Funken, Risse). Er lenkt nur auf direktem Weg und fliegt nicht um Ecken.
+- Unsichtbare Gegnerinnen (Dämonin X) kann der Ring nicht einrasten. Dann fliegt er geradeaus dorthin, wohin sie zielt.
+
+### 4.4 X: Eispfeil und Feuerpfeil
+- Laden: 200 Schaden mit Pfeilen (Kopftreffer zählen voll), keine Abklingzeit, wie bei den Schwertkämpferinnen.
+- X drücken: Der nächste Pfeil auf dem Bogen wird zum Eis- bzw. Feuerpfeil (leuchtet). Schuss wie immer mit Linksklick. Geht er daneben, ist die Ladung verbraucht.
+- Der Schild blockt beide von vorn (dann keine Wirkung, Ladung weg).
+- Wirkt auf alle vier Figuren (auch Spiegelduell). Alle haben einen zweiten Skin (Ult-Körper).
+
+**Eispfeil (Frostschützin), vom Nutzer so gewünscht:**
+1. Treffer (20 Schaden): Blaues Eis wächst in etwa 0,6 s **von unten nach oben** über den Körper, dazu Knister- und Knackgeräusche. Wo das Eis ist, verschwindet die Kleidung: Unter dem durchscheinenden blauen Eis sieht man den zweiten Skin. Eiskristalle ragen aus der Eisschicht.
+2. 3 s eingefroren: Bewegung und Animation stehen still. Sie kann nicht laufen, schlagen, blocken, fliegen oder E benutzen. Treffer gehen normal durch (Kopftreffer sind jetzt leicht). **Wer in der Luft ist, hängt eingefroren in der Luft.**
+3. Das Eis zerspringt (Splitter, Glasklang). Flügel, Umhang bzw. Stoffbahnen zerspringen mit.
+4. **Nachwachsen:** Die Kleidung wächst in etwa 4 s von unten nach oben wieder nach, mit leuchtender Naht in der Farbe der Getroffenen. Flügel bzw. Umhang kommen ganz zum Schluss. Bis dahin **kann sie nicht fliegen**. Wer in der Luft eingefroren war, fällt nach dem Zerspringen herunter, über dem Abgrund also in den Tod.
+5. Die E-Rettung über dem Abgrund (Sturz-E der Schwertkämpferinnen) funktioniert dabei weiter, wenn E bereit ist.
+
+**Feuerpfeil (Flammenschützin), vom Nutzer bestätigt:**
+1. Einschlag 15 Schaden, danach 10 s brennen mit 8 Schaden pro Sekunde (zusammen 95). Ein neuer Feuerpfeil startet die 10 s neu.
+2. Die Kleidung brennt von der Trefferstelle aus in etwa 2 s weg (glühende Ränder wie bei brennendem Papier, Asche und Glut). Darunter der zweite Skin, dazu Flammen auf dem Körper. Flügel, Umhang bzw. Stoffbahnen verbrennen mit.
+3. Während sie brennt, **kann sie nicht fliegen**. Wer gerade fliegt, stürzt ab. Laufen, schlagen und blocken gehen normal.
+4. Nach den 10 s wächst die Kleidung wie beim Eis in etwa 4 s von unten nach oben nach, Flügel zuletzt.
+### 4.5 Orbs
+- Farben: Ritterin Gold, Dämonin Violett, Frostschützin Eisblau, Flammenschützin Feuerrot. In jedem Duell gibt es nur die beiden Farben der zwei Kämpferinnen (je 4). Spielen beide dieselbe Figur, gibt es 8 Orbs dieser Farbe.
+- Schwertkämpferinnen sammeln wie bisher durch Hindurchlaufen (fremde Farbe = 15 Schaden).
+- Bogenschützinnen sammeln, indem sie einen Orb der eigenen Farbe **abschießen** (lädt Q wie sonst).
+- Kommt eine Bogenschützin näher als 6 m, verblassen alle Orbs (nur auf ihrem Bildschirm) und sie kann sie nicht berühren, also auch keinen Schaden durch fremde Orbs. Geht sie zurück, tauchen sie wieder auf.
+- Pfeile fliegen durch Orbs der fremden Farbe hindurch.
+
+### 4.6 Fliegen
+- Gleiche Regeln wie bisher: 10 s Flug, danach 10 s Pause, gleiche Geschwindigkeit.
+- Wie die Dämonin mit ihrem Umhang (umhang.gd), nur mit Bändern und Ärmeln: Die Stoffbahnen hängen an Ober- und Unterarm. Im Flug breitet sie die Arme weit aus, die Stoffe spannen sich wie Flügel und schlagen mit. Beim Gleiten sind die Arme halb offen.
+- Spannt sie im Flug, nimmt sie die Arme zum Bogen. Dann schwebt sie und sinkt langsam (0,5 m/s), der Stoff flattert. Nach dem Schuss breitet sie die Arme wieder aus.
+- HUD: Das Flugfeld zeigt ein Band statt Flügeln.
+
+### 4.7 Ausgleich gegen die Schwertkämpferinnen
+- Der Schild blockt normale Pfeile, Eis- und Feuerpfeile von vorn. Den Goldpfeil nicht.
+- Bogenschützinnen können nicht blocken. Dafür haben sie Abstand, Dash und Kopftreffer.
+- Ein angreifender Adler kann mit einem Pfeil abgeschossen werden (ein Treffer reicht), oder man dasht weg.
+- Finisher: Besiegt eine Schwertkämpferin eine Bogenschützin mit dem Schwert, läuft der normale Finisher (Kleidung wird aufgeschlitzt, darunter der zweite Skin). Ein Sieg durch Pfeile ist wie ein Sieg durch Fähigkeiten (kein Finisher).
+
+## 5. Schadenswerte (erste Werte, nach dem Spielen anpassen)
+
+| Was | Schaden |
+|---|---|
+| Pfeil voll gespannt, Körper / Kopf | 10 / 25 |
+| Pfeil kurz geklickt, Körper / Kopf | 4 / 10 |
+| Goldpfeil (Q) | 100, nicht blockbar |
+| Eispfeil (X) | 20 + 3 s eingefroren |
+| Feuerpfeil (X) | 15 + 10 s × 8 = 95 |
+| zum Vergleich: Hieb / E / Ult der Schwertkämpferinnen | 8 / 50 / bis 100 |
+
+Leben bleibt 1000. Schusstakt voll gespannt etwa 1 Pfeil pro 0,85 s: Körpertreffer etwa 12 Schaden pro Sekunde, Kopftreffer etwa 29. Eine Hiebfolge macht etwa 20 pro Sekunde, kann aber Pfeile blocken.
+
+## 6. Aussehen, Animationen, Physik
+
+### 6.1 Modell aufbereiten (je Figur, Blender, gleiche Kette wie die Dämonin)
+basis → netz → teile → rig → bogen → anim → ult → rock/wippe → export
+1. **basis**: laden, drehen (Blick −Y), Scheitel auf 1,75 m wie Ritterin und Dämonin, Füße auf z = 0, auf ca. 160 Tsd. Punkte reduzieren, lose schwebende Teile entfernen. Kontrollbilder vorn, Seite, hinten.
+2. **teile**: Kopf, Haare (Strähnen als Ketten), Rumpf, Arme, Hände, Beine/Stiefel, Rock (Ketten), Stoffbahnen (Bänder/Ärmel als eigene Tücher wie UmhangL/R der Dämonin), Bogen. Löcher mit Haut oder Stoff schließen.
+3. **rig**: dasselbe Skelett wie Ritterin und Dämonin, **gleiche Knochennamen** (hips, spine, chest, brustL/R, neck, head, clav, upperarm, forearm, hand, thigh, shin, foot, haarN_M, rockN_M, Stoffpunkte `wing<S><i>_<j>` wie bei der Dämonin). Neu: `bogen` (an der linken Hand), `sehne` (Mitte der Sehne), `pfeil` (rechte Hand). Kein Schild-Knochen nötig.
+4. **anim**: siehe 6.3.
+5. **ult**: zweiter Skin, siehe 6.4.
+6. **rock/wippe**: siehe 6.5.
+7. **export**: work/<figur>.glb → Spiel/modelle/frost.glb bzw. flamme.glb, gleiche Import-Einstellungen wie daemon.glb.
+
+### 6.2 Bogen, Sehne, Pfeile
+- Steckt der Bogen im Modell, wird er herausgelöst und gesäubert. Sonst baue ich ihn neu im Stil der Figur. Frostschützin: weiß-goldener Reflexbogen mit blauen Seidenquasten. Flammenschützin: hoher schwarzer Lackbogen mit Gold-Kirschblüten und roter Quaste.
+- Neue Sehne: dünn, ihre Mitte folgt beim Spannen der rechten Hand. Die Wurfarme biegen sich leicht mit.
+- Pfeile: normal (Frost weiß mit blauer Befiederung, Flamme schwarz mit roter), Goldpfeil, Eispfeil (Kristallspitze, Frostnebel), Feuerpfeil (brennend, Glutspur).
+
+### 6.3 Animationen
+Übernommen von der Ritterin (Beine und Rumpf gleich, Arme neu für den Bogen): idle, walk, run, air, hit, death, Landung, Opfer-Teil im Finisher.
+Neu (Namen gelten für Blender und Spiel):
+- `bogen_idle` – Bogen locker in der linken Hand
+- `spannen_oben`, `spannen_mitte`, `spannen_unten` – Zielen, im Spiel nach Kamerablick gemischt
+- `schuss` – Sehne schnellt vor, Arm federt zurück; `nachlegen` – Pfeil entsteht in der Hand
+- `dash_zurueck`, `dash_links`, `dash_rechts`, `dash_vor`, `dash_salto`
+- `fly` und `glide` mit ausgebreiteten Armen (Stoff über `wgr`/`flug` wie bei der Dämonin), `flug_spannen`
+- `ult_bogen` – aufsteigen, Verwandlung (Arme öffnen, Kopf zurück), Staub ziehen (Bogen vor der Brust), halten, Schuss, Nachleuchten
+- `x_spannen` – Eiskristalle bzw. Flamme wachsen am Pfeil
+- Eingefroren (alle vier Figuren): die laufende Animation bleibt stehen, dazu die Eishülle. Keine eigene Animation nötig.
+Prüfen mit Kontaktbogen (bogen.py) und kurzen Videos (video.sh), so wenig Läufe wie möglich.
+
+### 6.4 Zweiter Skin
+- Wie bei der Dämonin (daemon_ult.py): MakeHuman-Körper (CC0) an ihr Skelett angepasst, Hautfarbe aus ihrer Textur, Glanz-Shader und Hautschattierung (haut_schatten.py). Gleiche Detailstufe wie der Ult-Körper der Dämonin (stilisiert).
+- **Nur für eindeutig erwachsen wirkende Figuren.** Wirkt eine Figur auf den Kontrollbildern jünger, wird kein zweiter Skin gebaut, sondern mit dem Nutzer eine andere Lösung abgesprochen.
+- Sichtbar bleiben (UltRest): Kopf, Haare, Haarschmuck, Armreifen, Stiefel, Bogen und die schwebenden Bänder.
+- Kommt bei Q (Ult) und als Opfer im Finisher (`huelle`, `ult_aus`, `koerper` in FIGUREN).
+
+### 6.5 Wippen, Rock, Haare, Stoff
+- Wipp-Physik: Brustknochen brustL/R (wie daemon_wippe.py), gleiche wippe.gd.
+- Rock: Rockketten mit Federphysik, `rock_wind` (weht beim Sprinten gegen die Bewegung hoch), `ROCK_BAUSCH` (bauscht sich beim Fallen auf), Oberschenkel-Kapseln gegen Durchstechen.
+- Haare als Ketten, Stoffbahnen über umhang.gd.
+
+### 6.6 Effekte und Töne
+- Effektfarbe je Figur: farbe.gd kann bisher nur Gold oder Violett. Neu: eine Farbe je Figur (Gold, Violett, Eisblau, Feuerrot), je Instanz (online zwei Figuren). Der Goldpfeil bleibt für beide golden.
+- Töne nur aus echten Aufnahmen (CC0): Sehne spannen, Abschuss, Pfeilflug, Einschlag (Holz, Stein, Körper), Kopftreffer-Klang, Dash, Eis (Kristall, Glas), Feuer (Brennen, Zischen), Goldstaub. Feuer, Glas und Wusch-Klänge liegen schon in minigame/Quellen/ton/roh. Bogengeräusche suche ich in denselben freien Sammlungen.
+- Eis: Knistern beim Wachsen von unten nach oben, Knacken, Zerspringen (Glasaufnahmen liegen schon in minigame/Quellen/ton/roh). Feuer: Entzünden, Brennen als Schleife, Zischen. Nachwachsen: leiser Schimmer.
+- Stimme: dieselben Aufnahmen wie bisher, je Figur etwas anders gemischt.
+
+## 7. Technik im Spiel (Dateien)
+- spielerin.gd: FIGUREN `frost` und `flamme` mit `waffe: "bogen"`, `farbe`, `x: "eis"/"feuer"`, `koerper`, `huelle`, `ult_aus`, `rock_wind`, `bein_kapsel`. Eingaben je nach Waffe umleiten (Linksklick, Rechtsklick, E, Q, X). Dash hier.
+- Neu: bogen.gd (Zielen, Spannen, Schuss, Sehne, Trefferzeichen), pfeil.gd (Flug, Kopf/Körper, Stecken, Orbs), bogen_ult.gd (Goldpfeil-Ablauf, nutzt die Verwandlung aus ult.gd), zustand.gd (Eis und Feuer auf der Getroffenen, für alle vier Figuren).
+- zustand.gd im Einzelnen: Kleidung (`huelle`) bekommt eine Höhen-Schnittkante im Shader wie das Aufreißen in power.gd: unterhalb weg (Eis) bzw. Brandkante mit Rauschen ab der Trefferstelle (Feuer), beim Nachwachsen von unten nach oben zurück mit leuchtender Naht. Darunter der Ult-Körper (UltKoerper/UltRest). Eishülle = leicht aufgeblähte Kopie der sichtbaren Netze mit Eis-Shader (blau, durchscheinend, Fresnel, Risse) plus Eiskristalle (MultiMesh) auf der Oberfläche, wachsen mit derselben Kante. Flügel (Ritterin), Umhang (Dämonin) bzw. Stoffbahnen (Bogenschützinnen) aus, bis das Nachwachsen fertig ist; so lange ist Fliegen gesperrt. Eingefroren: Animation und Physik angehalten, in der Luft keine Schwerkraft. Online: Ereignisse eis/feuer mit Zeit und Trefferstelle.
+- farbe.gd: Farbe je Figur statt nur violett.
+- orbs.gd: Farben je Duell, Abschießen, Verblassen unter 6 m.
+- hud.gd: Fadenkreuz, Trefferzeichen, E mit 3 Punkten, Q-Goldpfeil, X Eis/Feuer, Flugfeld Band.
+- menue.gd und main.gd: Figurknopf mit 4 Figuren, Lobby mit 4 Figuren, im Training ein Knopf „Gegner: …“.
+- sync.gd und netz.gd: neue Ereignisse (Schuss, Dash, Goldpfeil, X-Pfeil, Eis, Feuer), Netz-VERSION 4 (beide brauchen die neue Fassung).
+- adler.gd: Bogenschützinnen können ihn holen, Pfeile schießen ihn ab.
+- finisher.gd: mit Bogenschützinnen als Opfer prüfen.
+- Trainingsgegner als Bogenschützin: hält 10–20 m Abstand, schießt mit etwas Streuung (selten Kopf), dasht weg, wenn man näher als 4 m kommt, fliegt mit, nutzt X und Q.
+
+## 8. Bauablauf (erst nach „durchführen“)
+**Phase 0:** Sicherung (Git-Tag und Ordnerkopie wie vor der zweiten Karte).
+
+**Phase 1 (gleichzeitig):**
+- Agent „Frostschützin“: Blender-Kette 6.1 für Bogen1, eigene Skripte `frost_*.py`, Arbeitsordner work/frost/.
+- Agent „Flammenschützin“: dieselbe Kette für Bogen2, `flamme_*.py`, work/flamme/.
+- Zuerst (schnell): Treffer-Laut-Commit 2a471d7 pushen und die neue Windows-Datei hochladen (auf GitHub liegt bei Windows noch der Stand von 17:31 mit dem alten Laut).
+- Nach den Kontrollbildern aus basis warten beide Agenten auf die Freigabe des Nutzers (Abschnitt 2).
+- Ich: Spielcode aus Abschnitt 7, zuerst mit einem Platzhalter (Ritterin mit einfachem Bogen), damit Schießen, Dash, Ult und X schon getestet werden können, bevor die Modelle fertig sind.
+
+**Phase 2:** Modelle einsetzen, Animationen im Spiel feinstellen (Bogen in der Hand, Sehne, Stoff im Flug, Rock, Wippen), Ult-Verwandlung und Finisher mit beiden.
+
+**Phase 3:** Kurze Tests (Abschnitt 9), Bilder und ein kurzes Video je Figur, Export Linux und Windows, Commit und Push, Upload (hochladen.sh).
+
+**Phase 4 (am Ende, der Nutzer):** siehe Abschnitt 12.
+
+Regeln beim Bau:
+- Vor jedem GPU-Lauf prüfen, ob der Nutzer spielt (`pgrep -af "steam_app|LostKnight"`). Wenn ja, warten.
+- **Immer nur ein GPU-Lauf gleichzeitig** (RTX 3050 Ti, 4 GB; ein paralleler Render hat einmal den Treiber aufgehängt): jeder Blender-Render und jeder gamescope-Test läuft über `flock /tmp/opencode/gpu.lock <befehl>`. Vorher `nvidia-smi` (fremder GPU-Prozess, z. B. ein offenes Blender des Nutzers: warten).
+- RAM 16 GB: vor jedem Blender-Lauf `free -m`, mindestens 4 GB frei, sonst kurz warten.
+- Figuren-Agenten ändern nichts in Spiel/ und machen keine Git-Änderungen. Sie liefern work/<figur>/<figur>.glb; einsetzen, committen und pushen macht die Hauptsitzung.
+- Ist das Nutzungslimit erreicht: warten, danach dort weitermachen, wo der Stand in diesem Plan steht.
+- Originale im Download-Ordner nicht ändern. Python mit `-I`, Pfade als Argumente.
+- Tests kurz halten, nur das Neue prüfen.
+- Ritterin, Dämonin, Karten und bisherige Fähigkeiten bleiben unverändert.
+
+## 9. Tests (kurz, nur das Neue)
+- test_bogen.gd (ohne Bild): Körper- und Kopfschaden, Spannstufen, Dash 3× mit 25 s Laden und Unverwundbarkeit, Goldpfeil trifft im Freien und steckt hinter einer Mauer, Eis stoppt 3 s und hält in der Luft, danach Fall ohne Flügel und Nachwachsen in 4 s, Feuer macht 95 in 10 s und sperrt das Fliegen, Orbs verblassen unter 6 m und lassen sich abschießen, Schild blockt Pfeile von vorn, Adler abschießen.
+- Online: zwei Instanzen über 127.0.0.1 (online.sh): Schuss, Treffer, Dash, Ult, Eis, Feuer auf beiden Seiten gleich.
+- Bilder/Video (GPU, nur wenn der Nutzer nicht spielt): Stand, Laufen, Sprint (Rock), Fallen, Spannen, Schuss, Dash, Flug, Ult-Ablauf, Eis, Feuer.
+
+## 10. Risiken
+- Die KI-Modelle haben lose Teile und verwachsene Stellen (Bogen in der Hand, Bänder am Körper). Das kostet Handarbeit. Wo es nicht sauber geht, baue ich das Teil neu (wie den Umhang der Dämonin).
+- Steht eine Figur im Modell nicht gerade (z. B. schon in Schusshaltung), ist das Skelett aufwendiger.
+- Leistung: Stoff, Rock und Haare von zwei Figuren gleichzeitig, dazu Pfeile. Wird gemessen, bei Bedarf weniger Rechenschritte.
+- Online brauchen beide die neue Fassung (VERSION 4).
+- Die Spieldateien werden größer (pro Figur etwa 30 MB).
+- Die Schadenswerte sind erste Schätzungen.
+
+## 11. Antworten des Nutzers (29.12. abends)
+1. Bilder: Weg 3 (echte Bilder der Modelle im ersten Bauschritt, dann Freigabe).
+2. Namen „Frostschützin“ und „Flammenschützin“: passen.
+3. E: dreimal hintereinander, danach 25 s Laden: passt.
+4. Eingefroren in der Luft: hängen bleiben. Dazu Eis von unten nach oben über dem zweiten Skin, danach Nachwachsen der Kleidung ohne Flügel (siehe 4.4).
+5. Schadenswerte: passen.
+
+6. Feuerpfeil wie in 4.4: bestätigt.
+## 12. Am Ende vom Nutzer gebraucht
+- Credits der beiden Modelle (wer hat sie gemacht, woher, welche Lizenz), wie bei Ritterin und Dämonin.
+- Selbst spielen und sagen, was sich falsch anfühlt (Werte, Animationen).
+- Der Freund braucht für Online die neue Fassung.
+- Optional: genauere Details am zweiten Skin wären wieder ein Auftrag für DeepSeek, wie bei der Dämonin.
+
+## 13. Arbeitsstand
+- 29.12. spät abends: Sicherung: Git-Tag `backup-vor-bogen-2026-12-29`, Ordnerkopie `~/Downloads/lost-knight-duell-backup-vor-bogen` (btrfs-Reflink, kostet kaum Platz).
+- Figuren-Agenten (Phase 1, Schritt basis + Kontrollbilder, danach Freigabe durch den Nutzer): siehe Sitzungs-IDs unten. Skripte Quellen/bau/frost_*.py bzw. flamme_*.py, Zwischenstände Quellen/bau/work/frost bzw. work/flamme, Kontrollbilder für den Nutzer in ~/Bilder/Lost-Knight-Duell Bogenschuetzinnen/.
+- Hauptsitzung: Spielcode (Abschnitt 7) mit Platzhalter-Figuren.
