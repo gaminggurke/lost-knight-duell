@@ -173,3 +173,12 @@ Neuer Arbeitsordner: lost-knight-duell/Quellen/bau (Skripte) und …/work (Zwisc
 - Leistung (Ultra, 1280x720, dieser PC): Whitechapel 3-8 ms GPU, Ruinen 2,5-5 ms. Grafikspeicher ca. 870 MB. Export-Zips ca. 450 MB (Karte 2 bringt ca. 190 MB).
 - Tests: Quellen/bau/karte.sh <karte> <name> (Bilder + Messwerte), wechsel.sh (Kartenwechsel), online.sh (zwei Instanzen ueber 127.0.0.1), test_grenze.gd, test_lobby.gd, test_finisher.gd -- whitechapel. Alte Tests laufen fest auf den Ruinen.
 - Hochladen ohne Luecke: Quellen/bau/hochladen.sh (Zwischenname _neu.zip, dann alte loeschen und umbenennen), Leitung schafft nur ca. 40-60 KB/s.
+- Rundflug-Video: `bash Quellen/bau/rundflug.sh <karte> <name>` (Bahn in test_rundflug.gd) -> ~/Videos/Lost-Knight-Duell Tests/<name>.mp4.
+
+## 10. Stand 29.12. (nachmittags): Daecher und Schlucht in Whitechapel
+- Wunsch: man soll auf die Haeuser und dort kaempfen koennen, hinter den Haeusern abstuerzen und sterben.
+- Hochebene: karte2_bau.py rechnet (Raster 0,5 m, Strahl von oben auf alle Teile ausser Aussenboden/Zeppelin/Laub) das Vieleck PLATEAU in karte2_feld.gd (Strasse, Haeuser, Daecher, Hoefe). Nur Feld neu: Blender mit `karte2_bau.py -- work Spiel nur_feld`.
+- Grenze (karten.gd): grenze_rand = PLATEAU + grenze_weite (5 m), also in der Luft ueber der Schlucht. RAND (Strasse) bleibt fuer Orbs, Adler, Puppe.
+- Schlucht (karte2.gd _abgrund): Stuetzmauer (bis -5,4 m) und Fels bis -70 m entlang PLATEAU + 0,35 m, Gegenseite = konvexe Huelle + 26 m, Grund bei -70, Ring-Boden jenseits (Material des Aussenbodens, der Aussenboden selbst ist ausgeblendet). Shader FELS_SHADER (Weltraum, Quader, Fels, Russ, Moos, Relief per Ableitung). Kollision: Klippe und Deckel der Hochebene bei -0,12 m. Ferne Stadt nur jenseits der Gegenseite.
+- Absturz: unter -7 m wie auf den Ruinen (spielerin._grenzen). E-Rettung ueber dem Abgrund: KARTEN.rettungspunkte -> erster frei sichtbarer Punkt auf der Hochebene, der nicht hoeher liegt (Dach, Strasse, Streifen hinter den Haeusern).
+- Netz VERSION 3 (beide brauchen die neue Fassung). Test: Quellen/bau/test_dach.gd (headless), Bilder dach_west/dach_kampf/schlucht/rand_aussen/ost_aussen in karte.sh.
