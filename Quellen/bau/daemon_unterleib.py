@@ -1,6 +1,9 @@
 # Daemonenkoenigin: ganzer Unterleib (Huefte, Po, Schoss, Beine bis zu den Stiefeln) aus dem Ult-Koerper statt der geflickten Haut.
 # Kette: ... -> daemon_rock.py -> daemon_rock2.py -> hier -> daemon_export.py. Aufruf: blender -b --python daemon_unterleib.py -- <work>
 # Liest work/daemon_rock2.blend, schreibt work/daemon_unterleib.blend.
+# - Vorab am Ult-Koerper: kleine Brustwarzen und eine dezente Andeutung der Scham (Form und Vertexfarbe); der Unterleib uebernimmt sie.
+# - Verschiebung auf die alte Oberflaeche entlang weich gemittelter Normalen: Pofalte und Scham behalten die Form des Ult-Koerpers.
+# - Zum Schluss liegt der Rock enger an (Bund am Koerper, Rueschen fallen weich), die Rock-Knochen ruecken mit.
 # - Im Netz "Daemonin" fallen unter dem eng anliegenden Rockbund (Z_OBEN) alle Flaechen von Huefte, Po, Schoss und Beinen weg:
 #   unter dem Rock alles (auch Stoff und Flicken aus daemon_rock.py), darunter die Haut bis zu den Stiefeln. Stiefel und die
 #   dunklen Strumpfbaender unterhalb des Rocksaums bleiben.
@@ -76,6 +79,74 @@ kR=KDTree(len(bm.verts)); n_=0
 for v in bm.verts:
     if U_UNTEN-.03<v.co.z<U_OBEN+.03: kR.insert(v.co,v.index); n_+=1
 kR.balance()
+# ---------------------------------------------------------------- 0. Ult-Koerper: kleine Brustwarzen und eine dezente Andeutung der Scham
+# Form und Vertexfarbe "Farbe" (die Ult zeigt die Vertexfarben, ult.gd farbe_an). Der Unterleib der Daemonin (Schritt 2) uebernimmt beides.
+import math
+HAUT0=[i for i,m in enumerate(ukm.materials) if m and m.name=='Haut_Ult'][0]
+def uk_lesen():
+    n=len(ukm.vertices); P=np.empty(n*3); ukm.vertices.foreach_get('co',P); P=P.reshape(-1,3)
+    ukm.update(); N=np.empty(n*3); ukm.vertex_normals.foreach_get('vector',N); N=N.reshape(-1,3)
+    ist=np.zeros(n,bool)
+    for p in ukm.polygons:
+        if p.material_index==HAUT0: ist[list(p.vertices)]=True
+    E=np.empty(len(ukm.edges)*2,np.int64); ukm.edges.foreach_get('vertices',E)
+    return P,N,ist,E.reshape(-1,2)
+bk=lambda n:np.array(ao.data.bones[n].head_local)
+tL_,tR_=bk('thighL'),bk('thighR'); Y0=math.atan2(tL_[1]-tR_[1],tL_[0]-tR_[0])
+eL0=np.array([math.cos(Y0),math.sin(Y0)]); eF0=np.array([math.sin(Y0),-math.cos(Y0)]); M0=(tL_[:2]+tR_[:2])/2 # Becken: quer, nach vorn, Mitte
+aL_,aR_=bk('upperarmL'),bk('upperarmR'); lat=(aL_-aR_)[:2]; lat=lat/np.linalg.norm(lat); fw=np.array([lat[1],-lat[0]])
+if fw[1]>0: fw=-fw # Brustkorb nach vorn (-Y)
+def zentren(P,N,ist):
+    war={}
+    for s in 'LR':
+        w=gew(uk,lambda n,s=s:n=='brust'+s); sel=np.nonzero((w>.5)&ist)[0]
+        aus=np.sign(((P[sel,:2]-(aL_[:2]+aR_[:2])/2)@lat).mean())*lat
+        d=np.array([*(fw+.22*aus),-.15]); d/=np.linalg.norm(d); war[s]=(int(sel[np.argmax(P[sel]@d)]),w)
+    # Schritt: tiefster Punkt der Mittellinie, dessen Flaeche quer ueber die Mitte laeuft (nicht die sich beruehrenden Innenschenkel)
+    u=(P[:,:2]-M0)@eL0; k_=np.nonzero(ist&(np.abs(u)<.005)&(np.abs(N[:,:2]@eL0)<.45)&(P[:,2]>.6)&(P[:,2]<1.0))[0]
+    return war,int(k_[np.argmin(P[k_,2])])
+def kante(P,E,c,r):
+    m=np.linalg.norm(P[E[:,0]]-c,axis=1)<r
+    return float(np.median(np.linalg.norm(P[E[m,0]]-P[E[m,1]],axis=1))) if m.any() else 0.0
+P0,N0,ist0,E0=uk_lesen(); war,iS=zentren(P0,N0,ist0)
+ZEN=[(P0[war['L'][0]].copy(),.024),(P0[war['R'][0]].copy(),.024),(P0[iS]+np.r_[eF0*.015,.012],.042)]
+print('UL Ult: Warzen',[np.round(c,3).tolist() for c,_ in ZEN[:2]],'Schritt',np.round(P0[iS],3).tolist(),'Kanten mm',[round(kante(P0,E0,c,r*.6)*1000,2) for c,r in ZEN])
+for c,r in ZEN: # nur wo das Netz fuer die kleinen Formen zu grob ist (Schritt), auf unter 2 mm verfeinern
+    kl=kante(P0,E0,c,r*.6); cuts=int(np.ceil(kl/.0019))-1
+    if cuts<1: continue
+    bmU=bmesh.new(); bmU.from_mesh(ukm)
+    sel=set(v for v in bmU.verts if (v.co-Vector(c)).length<r and any(f.material_index==HAUT0 for f in v.link_faces))
+    bmesh.ops.subdivide_edges(bmU,edges=[e for e in bmU.edges if e.verts[0] in sel and e.verts[1] in sel],cuts=cuts,use_grid_fill=True)
+    bmU.to_mesh(ukm); bmU.free()
+    P0,N0,ist0,E0=uk_lesen(); war,iS=zentren(P0,N0,ist0)
+    print('UL Ult verfeinert: Schnitte',cuts,'Punkte',len(P0),'Kanten mm',round(kante(P0,E0,c,r*.6)*1000,2))
+ca0=ukm.color_attributes['Farbe']; C0=np.empty(len(P0)*4,np.float32); ca0.data.foreach_get('color',C0); C0=C0.reshape(-1,4)
+# Brustwarzen: flacher Warzenhof (0,6 mm), kleine runde Spitze (3,6 mm), beides etwas dunkler und waermer
+for s,(i0,w) in war.items():
+    c=P0[i0].copy(); n=N0[ist0&(np.linalg.norm(P0-c,axis=1)<.012)].mean(0); n/=np.linalg.norm(n)
+    q=P0-c; h_=q@n; t=np.linalg.norm(q-h_[:,None]*n,axis=1); m=ist0&(t<.03)&(np.abs(h_)<.03)&(w>.2)
+    ka=(1-ss((t-.012)/.005))*m; kn=(1-ss((t-.0024)/.0034))*m
+    P0+=n[None,:]*(.0006*ka+.0036*kn)[:,None]
+    C0[:,:3]*=(1-ka[:,None]*np.array([.08,.17,.18]))*(1-kn[:,None]*np.array([.05,.11,.12]))
+    print('UL Warze',s,'Hof',int((ka>.01).sum()),'Spitze',int((kn>.01).sum()))
+# Scham: schmaler weicher Spalt in der Mitte, vom Schritt vorn hinauf (2,2 mm tief), daneben kaum merklich gewoelbt, Linie etwas dunkler
+NSu=N0.copy()
+for _ in range(12):
+    S=NSu.copy(); np.add.at(S,E0[:,0],NSu[E0[:,1]]); np.add.at(S,E0[:,1],NSu[E0[:,0]]); NSu=S/np.maximum(np.linalg.norm(S,axis=1,keepdims=True),1e-9)
+u=(P0[:,:2]-M0)@eL0; f=(P0[:,:2]-M0)@eF0; z=P0[:,2]; fS,zS=f[iS],z[iS]; um=[]
+for zz in np.arange(zS+.01,zS+.06,.006): # Mitte vorn nachmessen: der Huegel ist quer gewoelbt, die Mitte steht am weitesten vor
+    m=ist0&(np.abs(z-zz)<.003)&(np.abs(u)<.03)&((N0[:,:2]@eF0)>.3)
+    if m.sum()>8:
+        a2,a1,_a0=np.polyfit(u[m],f[m],2)
+        if a2<0: um.append(-a1/(2*a2))
+U_OFF=float(np.clip(np.median(um),-.005,.005)) if um else 0.0
+uu=u-U_OFF
+A=(ist0&(np.abs(uu)<.02)&(z>zS-.006)&(z<zS+.05))*ss((f-(fS-.03))/.012)*(1-ss((z-(zS+.028))/.013))
+dc=.0022*np.exp(-(uu/.0032)**2)-.0008*np.exp(-((np.abs(uu)-.0078)/.004)**2)
+P0-=NSu*(dc*A)[:,None]
+C0[:,:3]*=1-(np.exp(-(uu/.003)**2)*A)[:,None]*np.array([.18,.28,.28])
+print('UL Scham: Mitte vorn mm',np.round(np.array(um)*1000,1).tolist(),'Versatz mm',round(U_OFF*1000,1),'Schritt f/z',round(float(fS),3),round(float(zS),3),'Punkte',int((A>.01).sum()))
+ukm.vertices.foreach_set('co',P0.ravel()); ca0.data.foreach_set('color',C0.ravel()); ukm.update()
 # ---------------------------------------------------------------- 2. Ult-Haut im selben Bereich
 WA_U=gew(uk,ANDERS); WB_U=gew(uk,lambda n:n in BEIN)
 HAUT=[i for i,m in enumerate(ukm.materials) if m and m.name=='Haut_Ult'][0]
@@ -105,22 +176,32 @@ def tiefe(p,n):
         d_=(h[0]-o_).length+1e-4; o_=o_-n*d_; rest-=d_
         if rest<=0: return None
     return None
-off=np.full(len(vi),np.nan)
-for k,j in enumerate(vi):
-    t_=tiefe(PU[j],NU[j])
-    if t_ is not None: off[k]=np.clip(t_+HAUT_TIEFE,-.010,.032)
 nb=[set() for _ in vi]
 for p in FL:
     q=[neu_i[j] for j in p.vertices]
     for a in range(len(q)): nb[q[a]].add(q[a-1]); nb[q[a-1]].add(q[a])
 nb=[list(s) for s in nb]
+# Verschiebung entlang weich gemittelter Normalen (statt der eigenen): so behaelt die Haut im Kleinen die Form des Ult-Koerpers
+# (Pofalte, Scham), und in engen Mulden laufen die Verschiebungen nicht ineinander (sonst Knubbel)
+EA=np.array([(a,b) for a,n in enumerate(nb) for b in n if a<b])
+NS=NU[vi].copy()
+for _ in range(25):
+    S=NS.copy(); np.add.at(S,EA[:,0],NS[EA[:,1]]); np.add.at(S,EA[:,1],NS[EA[:,0]]); NS=S/np.maximum(np.linalg.norm(S,axis=1,keepdims=True),1e-9)
+off=np.full(len(vi),np.nan)
+for k,j in enumerate(vi):
+    t_=tiefe(PU[j],NS[k])
+    if t_ is not None: off[k]=np.clip(t_+HAUT_TIEFE,-.010,.032)
 # im Schoss nicht abformen (dort hatte die alte Figur unter dem Body Details): Abstand nur von aussen her verteilt
 SCH=(np.abs(PU[vi,0]-.005)<.075)&(PU[vi,2]>.76)&(PU[vi,2]<1.0)&(PU[vi,1]<cH[1]+.03)
 off[SCH]=np.nan
-# Pofalte: dort traf der Strahl die gegenueberliegende Backe bzw. Reste der alten Kleidung (Knubbel). Abstand nur von den Backen her
-XC=float(ao.data.bones['thighR'].head_local.x+ao.data.bones['thighL'].head_local.x)/2
-SPO=(np.abs(PU[vi,0]-XC)<.045)&(PU[vi,2]>.78)&(PU[vi,2]<1.07)&(PU[vi,1]>cH[1]+.0)
-off[SPO]=np.nan; print('UL Pofalte frei',int(SPO.sum()),'Mitte x',round(XC,3))
+# Pofalte: dort trifft der Strahl leicht die gegenueberliegende Backe bzw. Reste der alten Kleidung. Abstand nur von den Backen her.
+# Das Becken steht im Ruhezustand etwas gedreht: die Falte liegt von PC aus unter dem Winkel PW (gemessen an der Daemonin).
+PC=np.array([.005,-.1325]); PW=np.radians(-21); eL=np.array([np.cos(PW),-np.sin(PW)]); eB=np.array([np.sin(PW),np.cos(PW)])
+def pofalte(Q):
+    u=(Q[:,:2]-PC)@eL; v=(Q[:,:2]-PC)@eB; return u,v
+uP_,vP_=pofalte(PU[vi])
+SPO=(np.abs(uP_)<.05)&(PU[vi,2]>.76)&(PU[vi,2]<1.08)&(vP_>-.02)
+off[SPO]=np.nan; print('UL Pofalte frei',int(SPO.sum()))
 fest=~np.isnan(off); print('UL Schoss frei',int(SCH.sum()),'Abstand gefunden',int(fest.sum()),'von',len(vi),'mm',np.round(np.nanpercentile(off,[0,5,50,95,100])*1000,1))
 o_=np.where(fest,off,np.nanmedian(off))
 for _ in range(300): o_=np.where(fest,off,np.array([np.mean(o_[n]) if n else o_[k] for k,n in enumerate(nb)]))
@@ -134,33 +215,12 @@ for _ in range(40):
     m_=np.array([.5*o_[k]+.5*np.mean(o_[n]) if n else o_[k] for k,n in enumerate(nb)])
     o_=np.where(fest_w>.5,np.maximum(m_,off_f:=np.where(fest,off,m_)),m_)*1.0
 o_=fest_w*np.maximum(o_,np.where(fest,off,o_))+(1-fest_w)*o_
-PF=PU[vi]-NU[vi]*o_[:,None]
-# Pofalte: der Streifen/Knubbel in der Falte (Reste der alten Form) wird glatt gezogen, dann eine schlichte, weiche Falte eingeformt.
-# Das Becken steht im Ruhezustand etwas gedreht: die Falte liegt von PC aus unter dem Winkel PW (gemessen an der Daemonin).
-PC=np.array([.005,-.1325]); PW=np.radians(-21); eL=np.array([np.cos(PW),-np.sin(PW)]); eB=np.array([np.sin(PW),np.cos(PW)])
-def pofalte(Q):
-    u=(Q[:,:2]-PC)@eL; v=(Q[:,:2]-PC)@eB; return u,v
-u_,v_=pofalte(PF)
-wP=ss((.055-np.abs(u_))/.03)*ss((PF[:,2]-.80)/.04)*ss((1.09-PF[:,2])/.03)*ss((v_+.04)/.03)
-for _ in range(60):
-    L=np.array([PF[n].mean(0) if n else PF[k] for k,n in enumerate(nb)]); PF=PF+(L-PF)*(.6*wP)[:,None]
-    L=np.array([PF[n].mean(0) if n else PF[k] for k,n in enumerate(nb)]); PF=PF+(L-PF)*(-.62*wP)[:,None]
-for _ in range(15):
-    L=np.array([PF[n].mean(0) if n else PF[k] for k,n in enumerate(nb)]); PF=PF+(L-PF)*(.5*wP)[:,None]
-u_,v_=pofalte(PF)
-gz=ss((PF[:,2]-.875)/.04)*ss((1.075-PF[:,2])/.06)
-d_=.024*np.exp(-(u_/.013)**2)*gz*ss((v_-.05)/.03)
-PF=PF.copy(); PF[:,0]-=d_*eB[0]; PF[:,1]-=d_*eB[1]
-for _ in range(4):
-    L=np.array([PF[n].mean(0) if n else PF[k] for k,n in enumerate(nb)]); PF=PF+(L-PF)*(.4*wP)[:,None]
-print('UL Pofalte: Punkte',int((wP>.01).sum()),'tiefste Falte mm',round(float(d_.max())*1000,1))
-# Schoss vorne: keine Rinne (abgeformte Naht des alten Bodys), Flaeche dort glatt ziehen
-QF=PF.copy(); ws_=ss((.06-np.abs(QF[:,0]-.005))/.03)*ss((QF[:,2]-.80)/.03)*ss((1.0-QF[:,2])/.04)*ss(((cH[1]-.02)-QF[:,1])/.03)
-for _ in range(30):
-    L=np.array([QF[n].mean(0) if n else QF[k] for k,n in enumerate(nb)]); QF=QF+(L-QF)*(.5*ws_)[:,None]
-    L=np.array([QF[n].mean(0) if n else QF[k] for k,n in enumerate(nb)]); QF=QF+(L-QF)*(-.53*ws_)[:,None]
-print('UL Schoss geglaettet: Punkte',int((ws_>.01).sum()),'groesste Verschiebung mm',round(float(np.linalg.norm(QF-PF,axis=1).max())*1000,1))
-PF=QF
+# Am Schritt laufen Innenschenkel und Scham eng zusammen: dort wird die Haut als Ganzes verschoben (die Form des Ult-Koerpers bleibt genau)
+dS=np.linalg.norm(PU[vi]-PU[iS],axis=1); wc=1-ss((dS-.03)/.045); kern=wc>.5
+nm=(NS[kern]*o_[kern,None]).mean(0); DISP=(1-wc)[:,None]*(NS*o_[:,None])+wc[:,None]*nm[None,:]
+PF=PU[vi]-DISP
+print('UL Schritt: Verschiebung dort mm (5/50/95 %)',np.round(np.percentile(o_[kern],[5,50,95])*1000,1).tolist(),'gemeinsam mm',np.round(nm*1000,1).tolist())
+print('UL Verschiebung mm (5/50/95 %)',np.round(np.percentile(o_,[5,50,95])*1000,1).tolist())
 # ---------------------------------------------------------------- 3. Gewichte: Ult, nahe an verbliebener Daemonin deren Gewichte
 ugn=[g.name for g in uk.vertex_groups]
 for n_ in ugn:
@@ -216,6 +276,65 @@ for p in FL:
 bm.to_mesh(me); bm.free()
 me.color_attributes.active_color=me.color_attributes['Farbe']
 print('UL neu: Punkte',len(vi),'Flaechen',n_f,'Netz',len(me.vertices),len(me.polygons),'Materialien',[m.name for m in me.materials])
+# ---------------------------------------------------------------- 4b. Rock eng an den Koerper: Bund liegt an, nach unten fallen die Rueschen weich weiter
+# Je Winkel/Hoehe ruecken alle Punkte des Rocks gleich weit nach innen (Falten und Lagen bleiben). Abstand zur konvexen Huelle des
+# Koerpers (ohne Arme): am Bund 4 mm, unten 2,5 cm, unten nur zum Teil (Rueschen stehen weiter etwas ab). Die Rock-Knochen ruecken mit.
+from mathutils.geometry import convex_hull_2d
+me.update()
+PD=np.empty(len(me.vertices)*3); me.vertices.foreach_get('co',PD); PD=PD.reshape(-1,3)
+koer=PD[gew(dm,ANDERS)<.3]
+ZG=np.arange(.85,1.135,.01); NZ=len(ZG); TG=np.radians(np.arange(72)*5.0); DV=np.stack([np.sin(TG),-np.cos(TG)],1)
+HB=np.full((72,NZ),np.nan)
+for b,z in enumerate(ZG):
+    q=koer[np.abs(koer[:,2]-z)<.006][:,:2]-cH[:2]
+    if len(q)<10: continue
+    h_=q[convex_hull_2d([tuple(x) for x in q])]; e=np.roll(h_,-1,0)-h_; n=np.stack([e[:,1],-e[:,0]],1)
+    n/=np.maximum(np.linalg.norm(n,axis=1,keepdims=True),1e-9); c=(n*h_).sum(1); n[c<0]*=-1; c=np.abs(c); dn=DV@n.T
+    HB[:,b]=np.where(dn>1e-6,c[None,:]/np.maximum(dn,1e-6),9).min(1)
+RR=np.empty(len(rk.data.vertices)*3); rk.data.vertices.foreach_get('co',RR); RR=RR.reshape(-1,3)
+def polar(P):
+    q=P[:,:2]-cH[:2]; return q,np.linalg.norm(q,axis=1),np.degrees(np.arctan2(q[:,0],-q[:,1]))%360
+qR,rR_,tR_=polar(RR)
+RMIN=np.full((72,NZ),9.0); np.minimum.at(RMIN,(np.round(tR_/5).astype(int)%72,np.clip(np.round((RR[:,2]-ZG[0])/.01).astype(int),0,NZ-1)),rR_)
+RM=RMIN.copy()
+for a in (-1,0,1):
+    for b in (-1,0,1): RM=np.minimum(RM,np.roll(np.roll(RMIN,a,0),b,1))
+ok=(RM<9)&np.isfinite(HB)
+LUECKE=np.interp(ZG,[.88,1.06],[.025,.004]); ANTEIL=np.interp(ZG,[.88,1.05],[.45,1.0])
+DR=np.where(ok,np.maximum(0,RM-np.nan_to_num(HB,nan=9)-LUECKE)*ANTEIL,0.0)
+for i in range(72):
+    d_=np.nonzero(ok[i])[0]
+    if len(d_):
+        for b in range(NZ):
+            if not ok[i,b]: DR[i,b]=DR[i,d_[np.argmin(np.abs(d_-b))]]
+gk=np.exp(-.5*(np.arange(-6,7)/2.0)**2); gk/=gk.sum()
+DS=np.stack([np.convolve(np.r_[DR[-6:,b],DR[:,b],DR[:6,b]],gk,'valid') for b in range(NZ)],1)
+gz_=np.exp(-.5*(np.arange(-3,4)/1.2)**2); gz_/=gz_.sum()
+DS=np.stack([np.convolve(np.r_[[DS[i,0]]*3,DS[i],[DS[i,-1]]*3],gz_,'valid') for i in range(72)])
+DS=np.minimum(DS,np.where(ok,np.maximum(0,RM-np.nan_to_num(HB,nan=9)-.003),np.inf))
+def feld(F_,P):
+    q,r,t=polar(P); ft=t/5.0; i0=np.floor(ft).astype(int)%72; i1=(i0+1)%72; a=ft-np.floor(ft)
+    fz=np.clip((P[:,2]-ZG[0])/.01,0,NZ-1.001); j0=np.floor(fz).astype(int); j1=j0+1; b=fz-j0
+    return q,r,(F_[i0,j0]*(1-a)+F_[i1,j0]*a)*(1-b)+(F_[i0,j1]*(1-a)+F_[i1,j1]*a)*b
+def enger(P):
+    q,r,D_=feld(DS,P); neu=P.copy(); neu[:,:2]=cH[:2]+q*(np.maximum(r-D_,1e-4)/np.maximum(r,1e-4))[:,None]; return neu,D_
+RN,DRk=enger(RR)
+HBf=np.nan_to_num(HB,nan=0.0); bund=RR[:,2]>1.08
+_,r0,hb0=feld(HBf,RR); _,r1,hb1=feld(HBf,RN)
+print('UL Rock enger mm: Median',round(float(np.median(DRk))*1000,1),'95%',round(float(np.percentile(DRk,95))*1000,1),'max',round(float(DRk.max())*1000,1),
+      '| Bund zur Huelle mm (Median) vorher',round(float(np.median((r0-hb0)[bund]))*1000,1),'nachher',round(float(np.median((r1-hb1)[bund]))*1000,1),
+      '| Punkte naeher als 2 mm an der Huelle',int(((r1-hb1)<.002).sum()))
+rk.data.vertices.foreach_set('co',RN.ravel()); rk.data.update()
+bpy.context.view_layer.objects.active=ao; ao.select_set(True); bpy.ops.object.mode_set(mode='EDIT')
+eb=[b for b in ao.data.edit_bones if b.name.startswith('rock')]
+H0=np.array([b.head[:] for b in eb]); T0=np.array([b.tail[:] for b in eb]); H1,_=enger(H0); T1,_=enger(T0)
+for b,h,t in zip(eb,H1,T1): b.head=Vector(h); b.tail=Vector(t)
+bpy.ops.object.mode_set(mode='OBJECT')
+def seg(p,a,b):
+    ab=b-a; t=np.clip(((p-a)@ab)/(ab@ab),0,1); return np.linalg.norm(p-(a+np.outer(t,ab)),axis=1)
+dk=lambda T:np.minimum(seg(T,bk('thighR'),bk('shinR')),seg(T,bk('thighL'),bk('shinL')))
+print('UL Rock-Knochen',len(eb),'Gelenke naeher als 9,5 cm an den Beinkapseln: vorher',int((dk(T0)<.095).sum()),'nachher',int((dk(T1)<.095).sum()))
+R_=RN
 # ---------------------------------------------------------------- 5. Kontrolle: Abstand zum Rock (Ruhelage), radial um die Hueftachse
 NT,DZ=72,.01
 def bins(P): return (winkel(P)/5).astype(int)%72, np.clip((P[:,2]/DZ).astype(int),0,199)
