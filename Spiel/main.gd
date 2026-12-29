@@ -70,6 +70,11 @@ func _spiel() -> void:
 	add_child(menue_kamera)
 	_hauptmenue()
 	menue.start_zeigen()
+	# Alle grossen Effekte beider Figuren einmal unsichtbar zeichnen, damit der erste Einsatz nicht haengt
+	var vw := preload("res://vorwaermen.gd").new()
+	vw.name = "Vorwaermen"
+	add_child(vw)
+	vw.starten($Spielerin.global_position + Vector3.UP * 1.0)
 
 ## Feinere Oberflaechen: Normal- und Rauheitskarten (aus karte_maps.sh), Metall glaenzt
 const FLAECHEN := {

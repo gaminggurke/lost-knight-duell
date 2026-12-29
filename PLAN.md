@@ -193,3 +193,9 @@ Neuer Arbeitsordner: lost-knight-duell/Quellen/bau (Skripte) und …/work (Zwisc
 - Jetzt (spielerin._spezial_takt): Steht ein Gegner beim Stoss-Beginn vorn oder seitlich (e_vorn), haelt sie an, sobald sie auf seiner Hoehe ist und er in Reichweite der Drehung liegt (E_KREIS 2,55 m = Ring 2,2 m + Koerper). Die Drehung trifft jeden in E_KREIS, wenn die Klinge vorbeistreicht; prallt der Treffer an kurzem Schutz ab, versucht sie es bis 0,3 s nach der Drehung weiter. Schaden unveraendert: Stoss 50, Drehung 10.
 - Sturz-E aus der Luft: steht ein Gegner unten im Umkreis von 5 m (sichtbar, freie Bahn), landet sie 0,9 m neben ihm (Aufprall 50).
 - Test: Quellen/bau/test_e.gd (headless; Physik laeuft mit 120 Takten/s, Bildzahlen in Tests entsprechend).
+
+## 13. Stand 29.12. (spaet abends): Vorwaermen gegen Ruckler
+- Problem: beim ersten Q/E/X/Adler nach dem Start hing das Spiel kurz (Shader und Grafik-Pipelines werden erst beim ersten Zeichnen uebersetzt; ohne Cache bis 6 s bei der Tarnung).
+- Spiel/vorwaermen.gd (Aufruf aus main.gd vor dem ersten Menuebild): je eine unsichtbare Probe-Figur (Ritterin gold, Daemonin violett) mit allen Effekten, ca. 200 winzige Kopien fuer 3 Bilder, Schatten/indirektes Licht aus. finisher._vorwaermen bleibt.
+- Messung (Quellen/bau/test_ruckler.gd, Option ohne = ohne Vorwaermen): erstes Q/E/X/Adler jetzt 13-24 ms statt bis 0,5-6 s. Start mit Cache ca. 0,9 s laenger, allererster Start ohne Cache ca. 47 s statt 25 s. Pixelvergleich im Menue: Quellen/bau/test_vorwaermen_bild.gd.
+- Shader Baker (Export-Option) nicht eingeschaltet: Nutzen nicht nachgewiesen, Datei +11 MB.
