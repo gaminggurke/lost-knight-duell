@@ -1,0 +1,193 @@
+# Daemonenkoenigin: ganzer Unterleib (Huefte, Po, Schoss, Beine bis zu den Stiefeln) aus dem Ult-Koerper statt der geflickten Haut.
+# Kette: ... -> daemon_rock.py -> daemon_rock2.py -> hier -> daemon_export.py. Aufruf: blender -b --python daemon_unterleib.py -- <work>
+# Liest work/daemon_rock2.blend, schreibt work/daemon_unterleib.blend.
+# - Im Netz "Daemonin" fallen unter dem eng anliegenden Rockbund (Z_OBEN) alle Flaechen von Huefte, Po, Schoss und Beinen weg:
+#   unter dem Rock alles (auch Stoff und Flicken aus daemon_rock.py), darunter die Haut bis zu den Stiefeln. Stiefel und die
+#   dunklen Strumpfbaender unterhalb des Rocksaums bleiben.
+# - Ersatz: die Hautflaechen (Haut_Ult) des Ult-Koerpers im selben Bereich, als zweites Material "Haut_Ult" im Netz der Daemonin
+#   (eine einheitliche Haut ohne Textur und ohne Vertexfarben, also keine Farbspruenge und keine Details). Form: knapp (HAUT_TIEFE)
+#   unter der alten Oberflaeche der Daemonin, damit Rock, Strumpfbaender und Stiefel wie bisher passen. Gewichte vom Ult-Koerper,
+#   nahe an verbliebenen Teilen der Daemonin (Rockbund, Strumpfbaender, Stiefel) weich in deren Gewichte uebergehend.
+# - Im Spiel: Flaechen mit "Haut..."-Material fallen im Finisher nicht mit (finisher.gd _flaechen), in der Ult zerspringt die Flaeche
+#   mit der Huelle und darunter liegt der Ult-Koerper.
+import bpy, bmesh, sys, numpy as np
+from mathutils import Vector
+from mathutils.bvhtree import BVHTree
+from mathutils.kdtree import KDTree
+A_=sys.argv[sys.argv.index('--')+1:]; WORK=A_[0]+'/'
+bpy.ops.wm.open_mainfile(filepath=WORK+'daemon_rock2.blend')
+ao=bpy.data.objects['Skelett']; dm=bpy.data.objects['Daemonin']; uk=bpy.data.objects['UltKoerper']; rk=bpy.data.objects['Rock']
+me=dm.data; ukm=uk.data
+Z_OBEN=1.10   # bis hier faellt die Daemonin weg (Rockbund liegt ab ~1,09 eng an, Oberkante 1,112)
+U_OBEN=1.122  # Ult-Haut reicht etwas hoeher, liegt dort unter der Daemonin (verdeckte Ueberlappung)
+Z_UNTEN=.40   # Haut der Daemonin faellt bis hier weg (Stiefelrand bei ~0,46, darunter im Stiefel)
+U_UNTEN=.37   # Ult-Haut endet im Stiefel
+HAUT_TIEFE=.0015
+BEIN=('hips','spine','thighR','thighL','shinR','shinL','footR','footL') # Becken haengt zum Teil an spine
+def ss(t): t=np.clip(t,0,1); return t*t*(3-2*t)
+def gew(o,f):
+    gn=[g.name for g in o.vertex_groups]; return np.array([sum(e.weight for e in v.groups if f(gn[e.group])) for v in o.data.vertices])
+ANDERS=lambda n: n.startswith(('haar','wing','umhang')) or n in ('clavR','upperarmR','forearmR','handR','clavL','upperarmL','forearmL','handL','schild','faustL')
+# ---------------------------------------------------------------- 1. Daemonin: was wegfaellt
+tim=[n.image for n in me.materials[0].node_tree.nodes if n.type=='TEX_IMAGE' and n.image.name.startswith('Color')][0]
+tw,th=tim.size; tpx=np.empty(tw*th*4,np.float32); tim.pixels.foreach_get(tpx); tpx=tpx.reshape(th,tw,4)[...,:3]
+WA_D=gew(dm,ANDERS); WB_D=gew(dm,lambda n:n in BEIN)
+cH=np.array(ao.data.bones['hips'].head_local)
+def winkel(P): return np.degrees(np.arctan2(P[:,0]-cH[0],-(P[:,1]-cH[1])))%360
+# Rocksaum je Winkel (tiefster Punkt des Rocks in Ruhelage, 5-Grad-Faecher, nach unten gezogen auf den Nachbarn)
+R_=np.array([v.co[:] for v in rk.data.vertices]); ab=(winkel(R_)/5).astype(int)%72; SAUM=np.full(72,9.0); np.minimum.at(SAUM,ab,R_[:,2])
+SAUM=np.minimum.reduce([np.roll(SAUM,k) for k in (-1,0,1)])
+print('UL Rocksaum min/max',round(SAUM.min(),3),round(SAUM.max(),3))
+bm=bmesh.new(); bm.from_mesh(me); uvl=bm.loops.layers.uv[0]; dl=bm.verts.layers.deform.verify()
+bm.verts.ensure_lookup_table(); bm.faces.ensure_lookup_table()
+bvhD=BVHTree.FromBMesh(bm) # alte Oberflaeche (Bezug fuer die Form)
+FD_=list(bm.faces); NF=len(FD_)
+FC=np.array([f.calc_center_median()[:] for f in FD_]); FZmax=np.array([max(v.co.z for v in f.verts) for f in FD_])
+FUV=np.array([np.mean([l[uvl].uv[:] for l in f.loops],0) for f in FD_])
+T=tpx[np.minimum((FUV[:,1]%1*th).astype(int),th-1),np.minimum((FUV[:,0]%1*tw).astype(int),tw-1)]
+haut=(T[:,0]>.25)&(T[:,0]>T[:,1]*1.15)&(T[:,1]>T[:,2]*.9)&(T[:,2]<T[:,0]*.9)
+lum=T@np.array([.3,.55,.15]); sat=(T.max(1)-T.min(1))/np.maximum(T.max(1),1e-4)
+FA=np.array([max(WA_D[v.index] for v in f.verts) for f in FD_]); FB=np.array([np.mean([WB_D[v.index] for v in f.verts]) for f in FD_])
+unterleib=(FC[:,2]<Z_OBEN)&(FZmax<Z_OBEN+.012)&(FC[:,2]>Z_UNTEN)&(FA<.3)&(FB>.5)
+unter_rock=FC[:,2]>SAUM[(winkel(FC)/5).astype(int)%72]
+kleid=~haut&~((lum>.45)&(sat<.25)) # Stoff, Leder, Gold; nicht: Haut, hellgraue Reste
+weg=unterleib&(unter_rock|~kleid)
+# verbleibende Kleidung im Bereich: nur zusammenhaengende Stuecke (Strumpfbaender, Stiefel), Kleinkram faellt mit weg
+bleib=unterleib&~weg; idx={f:i for i,f in enumerate(FD_)}; seen=np.zeros(NF,bool)
+for i0 in np.nonzero(bleib)[0]:
+    if seen[i0]: continue
+    st=[i0]; seen[i0]=True; g=[]
+    while st:
+        i=st.pop(); g.append(i)
+        for e in FD_[i].edges:
+            for f2 in e.link_faces:
+                j=idx[f2]
+                if bleib[j] and not seen[j]: seen[j]=True; st.append(j)
+    xs=FC[g,0]; quer=xs.min()<-.02 and xs.max()>.03 and FC[g,2].max()>.70 # ueber die Mitte: Stoff im Schoss (Body), kein Strumpfband
+    print('UL Kleidungsstueck',len(g),'z',round(FC[g,2].min(),3),round(FC[g,2].max(),3),'x',round(xs.min(),3),round(xs.max(),3),'weg' if (len(g)<60 and FC[g,2].max()>.50) or quer else '')
+    if (len(g)<60 and FC[g,2].max()>.50) or quer: weg[g]=True
+print('UL Daemonin: Unterleib',int(unterleib.sum()),'weg',int(weg.sum()),'Kleidung bleibt',int((unterleib&~weg).sum()))
+alt_W=[{e:w for e,w in v[dl].items()} for v in bm.verts]; alt_P=np.array([v.co[:] for v in bm.verts])
+bmesh.ops.delete(bm,geom=[FD_[i] for i in np.nonzero(weg)[0]],context='FACES')
+bmesh.ops.delete(bm,geom=[v for v in bm.verts if not v.link_faces],context='VERTS')
+bm.verts.ensure_lookup_table()
+# verbliebene Punkte der Daemonin in der Naehe (fuer den Gewichtsuebergang)
+kR=KDTree(len(bm.verts)); n_=0
+for v in bm.verts:
+    if U_UNTEN-.03<v.co.z<U_OBEN+.03: kR.insert(v.co,v.index); n_+=1
+kR.balance()
+# ---------------------------------------------------------------- 2. Ult-Haut im selben Bereich
+WA_U=gew(uk,ANDERS); WB_U=gew(uk,lambda n:n in BEIN)
+HAUT=[i for i,m in enumerate(ukm.materials) if m and m.name=='Haut_Ult'][0]
+PU=np.array([v.co[:] for v in ukm.vertices]); NU=np.array([v.normal[:] for v in ukm.vertices])
+FL=[p for p in ukm.polygons if p.material_index==HAUT and all(U_UNTEN<PU[j,2]<U_OBEN for j in p.vertices)
+    and max(WA_U[j] for j in p.vertices)<.3 and np.mean([WB_U[j] for j in p.vertices])>.5]
+# nur das grosse zusammenhaengende Stueck (keine Inselchen)
+vi=sorted({j for p in FL for j in p.vertices}); neu_i={j:k for k,j in enumerate(vi)}
+par=list(range(len(vi)))
+def fi(a):
+    while par[a]!=a: par[a]=par[par[a]]; a=par[a]
+    return a
+for p in FL:
+    r0=fi(neu_i[p.vertices[0]])
+    for j in p.vertices[1:]: par[fi(neu_i[j])]=r0
+ro=np.array([fi(k) for k in range(len(vi))]); gr,cnt=np.unique(ro,return_counts=True); gross=set(gr[cnt>500])
+FL=[p for p in FL if ro[neu_i[p.vertices[0]]] in gross]
+print('UL Ult-Stuecke',sorted(cnt.tolist())[-6:],'Flaechen',len(FL))
+vi=sorted({j for p in FL for j in p.vertices}); neu_i={j:k for k,j in enumerate(vi)}
+# Form: auf die alte Oberflaeche der Daemonin (nach aussen zeigende Flaeche entlang der Normalen), HAUT_TIEFE darunter
+def tiefe(p,n):
+    n=Vector(n); o_=Vector(p)+n*.012; rest=.045
+    for _ in range(5):
+        h=bvhD.ray_cast(o_,-n,rest)
+        if h[0] is None: return None
+        if h[1].dot(n)>.3: return (Vector(p)-h[0]).dot(n)
+        d_=(h[0]-o_).length+1e-4; o_=o_-n*d_; rest-=d_
+        if rest<=0: return None
+    return None
+off=np.full(len(vi),np.nan)
+for k,j in enumerate(vi):
+    t_=tiefe(PU[j],NU[j])
+    if t_ is not None: off[k]=np.clip(t_+HAUT_TIEFE,-.010,.032)
+nb=[set() for _ in vi]
+for p in FL:
+    q=[neu_i[j] for j in p.vertices]
+    for a in range(len(q)): nb[q[a]].add(q[a-1]); nb[q[a-1]].add(q[a])
+nb=[list(s) for s in nb]
+# im Schoss nicht abformen (dort hatte die alte Figur unter dem Body Details): Abstand nur von aussen her verteilt
+SCH=(np.abs(PU[vi,0]-.005)<.075)&(PU[vi,2]>.76)&(PU[vi,2]<1.0)&(PU[vi,1]<cH[1]+.03)
+off[SCH]=np.nan
+fest=~np.isnan(off); print('UL Schoss frei',int(SCH.sum()),'Abstand gefunden',int(fest.sum()),'von',len(vi),'mm',np.round(np.nanpercentile(off,[0,5,50,95,100])*1000,1))
+o_=np.where(fest,off,np.nanmedian(off))
+for _ in range(300): o_=np.where(fest,off,np.array([np.mean(o_[n]) if n else o_[k] for k,n in enumerate(nb)]))
+# Kanten und Falten der alten Kleidung nicht abformen: kraeftig glaetten. Nah an verbliebener Kleidung (Strumpfbaender,
+# Stiefel) und am Rockbund nie weiter nach aussen als gemessen; am Rock wird unten nachgeprueft.
+PK=np.array([v.co[:] for v in bm.verts if U_UNTEN-.03<v.co.z<U_OBEN+.03]); kK=KDTree(len(PK))
+for i,c in enumerate(PK): kK.insert(c,i)
+kK.balance()
+dK=np.array([kK.find(c)[2] for c in PU[vi]]); fest_w=np.maximum(ss((.03-dK)/.02),ss((PU[vi,2]-(Z_OBEN-.03))/.02))
+for _ in range(40):
+    m_=np.array([.5*o_[k]+.5*np.mean(o_[n]) if n else o_[k] for k,n in enumerate(nb)])
+    o_=np.where(fest_w>.5,np.maximum(m_,off_f:=np.where(fest,off,m_)),m_)*1.0
+o_=fest_w*np.maximum(o_,np.where(fest,off,o_))+(1-fest_w)*o_
+PF=PU[vi]-NU[vi]*o_[:,None]
+# Schoss vorne: keine Rinne (abgeformte Naht des alten Bodys), Flaeche dort glatt ziehen
+QF=PF.copy(); ws_=ss((.06-np.abs(QF[:,0]-.005))/.03)*ss((QF[:,2]-.80)/.03)*ss((1.0-QF[:,2])/.04)*ss(((cH[1]-.02)-QF[:,1])/.03)
+for _ in range(30):
+    L=np.array([QF[n].mean(0) if n else QF[k] for k,n in enumerate(nb)]); QF=QF+(L-QF)*(.5*ws_)[:,None]
+    L=np.array([QF[n].mean(0) if n else QF[k] for k,n in enumerate(nb)]); QF=QF+(L-QF)*(-.53*ws_)[:,None]
+print('UL Schoss geglaettet: Punkte',int((ws_>.01).sum()),'groesste Verschiebung mm',round(float(np.linalg.norm(QF-PF,axis=1).max())*1000,1))
+PF=QF
+# ---------------------------------------------------------------- 3. Gewichte: Ult, nahe an verbliebener Daemonin deren Gewichte
+ugn=[g.name for g in uk.vertex_groups]
+for n_ in ugn:
+    if n_ not in dm.vertex_groups: dm.vertex_groups.new(name=n_)
+dgn=[g.name for g in dm.vertex_groups]; gidx={n_:dm.vertex_groups[n_].index for n_ in dgn}
+GW=[]
+for k,j in enumerate(vi):
+    w={}
+    for e in ukm.vertices[j].groups:
+        if e.weight>1e-4: w[gidx[ugn[e.group]]]=e.weight
+    s=sum(w.values()) or 1; w={a:b/s for a,b in w.items()}
+    near=kR.find_n(PF[k],4)
+    d0=near[0][2] if near else 9
+    a=float(ss((.035-d0)/.025)) if near else 0.0 # 1 bis 1 cm, 0 ab 3,5 cm
+    if a>0:
+        wd={}; ws=0
+        for co,i,d in near:
+            f_=1/(d+.003); ws+=f_
+            for g,x in bm.verts[i][dl].items(): wd[g]=wd.get(g,0)+x*f_
+        sd=sum(wd.values()) or 1; wd={g:x/sd for g,x in wd.items()}
+        w={g:(1-a)*w.get(g,0)+a*wd.get(g,0) for g in set(w)|set(wd)}
+    gs=sorted(((x,g) for g,x in w.items() if x>1e-4),reverse=True)[:4]; s=sum(x for x,_ in gs) or 1
+    GW.append({g:x/s for x,g in gs})
+# ---------------------------------------------------------------- 4. ins Netz der Daemonin, Material Haut_Ult
+mh=bpy.data.materials['Haut_Ult']
+if mh.name not in [m.name for m in me.materials if m]: me.materials.append(mh)
+MI=[m.name for m in me.materials].index(mh.name)
+uvU=ukm.uv_layers[0].data
+# Hautschattierung des Ult-Koerpers (Vertexfarben "Farbe": nur Tiefe und Waerme, keine Details) fuer die neue Haut, alte Punkte weiss
+ca_u=ukm.color_attributes['Farbe']; CU=np.empty(len(ukm.vertices)*4,np.float32); ca_u.data.foreach_get('color',CU); CU=CU.reshape(-1,4)
+for c_ in list(me.color_attributes): me.color_attributes.remove(c_)
+cl=bm.verts.layers.float_color.new('Farbe')
+for v in bm.verts: v[cl]=(1.0,1.0,1.0,1.0)
+nv=[]
+for k in range(len(vi)):
+    v=bm.verts.new(PF[k]); nv.append(v); v[cl]=(*CU[vi[k],:3],1.0)
+    for g,x in GW[k].items(): v[dl][g]=x
+n_f=0
+for p in FL:
+    try: f=bm.faces.new([nv[neu_i[j]] for j in p.vertices])
+    except ValueError: continue
+    f.material_index=MI; f.smooth=True; n_f+=1
+    for l,li in zip(f.loops,p.loop_indices): l[uvl].uv=uvU[li].uv
+bm.to_mesh(me); bm.free()
+me.color_attributes.active_color=me.color_attributes['Farbe']
+print('UL neu: Punkte',len(vi),'Flaechen',n_f,'Netz',len(me.vertices),len(me.polygons),'Materialien',[m.name for m in me.materials])
+# ---------------------------------------------------------------- 5. Kontrolle: Abstand zum Rock (Ruhelage), radial um die Hueftachse
+NT,DZ=72,.01
+def bins(P): return (winkel(P)/5).astype(int)%72, np.clip((P[:,2]/DZ).astype(int),0,199)
+tR,zR=bins(R_); rR=np.hypot(R_[:,0]-cH[0],R_[:,1]-cH[1]); IN=np.full((NT,200),9.0); np.minimum.at(IN,(tR,zR),rR)
+tS,zS=bins(PF); rS=np.hypot(PF[:,0]-cH[0],PF[:,1]-cH[1]); m=(IN[tS,zS]<9)
+print('UL Haut naeher als 3 mm am Rock (Punkte)',int((m&(rS>IN[tS,zS]-.003)).sum()),'davon ausserhalb',int((m&(rS>IN[tS,zS])).sum()))
+bpy.ops.wm.save_as_mainfile(filepath=WORK+'daemon_unterleib.blend',compress=True); print('UL gespeichert')
