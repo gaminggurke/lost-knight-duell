@@ -1526,7 +1526,7 @@ func _treffer_effekt(schutzzeit: float) -> void:
 	_blitzen()
 	_ton("treffer", -8.0, 0.85)
 	if schutzzeit > 0.0 or randf() < 0.3:
-		_ton("frau_schmerz", -6.0, 1.0, 0.04)
+		_ton("frau_schmerz", -14.0, 1.0, 0.04)
 	if angriff_zeit <= 0.0 and schutzzeit > 0.0:
 		_einmal("hit")
 

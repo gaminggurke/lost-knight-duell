@@ -7,6 +7,8 @@ Angepasst: nur Lautstärke und Dateiformat. Diese Nennung muss bei einer Veröff
 
 GERÄUSCHE (alle CC0 1.0, frei ohne Nennung nutzbar, für das Spiel geschnitten und gemischt)
 - Stimme der Ritterin: Warfork, freigegebene CC0-Klänge
+- Treffer-Laut "uh" beider Figuren (frau_schmerz1-3): USC "Red Library", Voices Women R21-31 "Woman Moans"
+  (archive.org, Red_Library_Voices_Women), weiche Stellen je 0,3 s, Tiefpass 3,5 kHz, kurzer Ausklang
 - Schwertschwünge, Treffer, E-Attacke: USC "Red Library" (Weapons Swords, Fights, Fire, Nature Rain) und
   "SSE Library" (Explosions, Rocks) (archive.org)
 - Herz, Tod, Welle geschafft: USC "SSE Library" (Human heartbeat), "Red Library" (Fights R09-78), Gongs: rubberduck "100 CC0 SFX"
