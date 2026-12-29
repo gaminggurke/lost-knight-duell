@@ -59,6 +59,10 @@ const GEHEN := 1.45
 const RENNEN := 4.4
 const SPRUNG := 5.9
 const MAUS := 0.0025
+const ROCK_WIND := 0.9 # Staerke des Fahrtwinds am Rock (nur Figuren mit "rock_wind")
+const ROCK_FOLGEN := Vector3(0.9, 0.95, 0.9) # so viel der Bewegung macht der Bezugspunkt des Rocks mit (Rest = Traegheit)
+const ROCK_AUFTRIEB := 0.3 # wie weit der Wind den Rock dabei nach oben hebt
+const ROCK_BAUSCH := 1.3 # im freien Fall und bei Hieben im Stand: so stark bauscht sich der Rock rundum auf
 const OBERKOERPER := ["spine", "chest", "neck", "head", "clav", "upperarm", "forearm", "hand", "wing"]
 
 # Auswaehlbare Kaempferinnen. Klinge in der Ruhelage des Modells: 10 cm vor der Spitze, am Griff, Spitze
@@ -69,7 +73,8 @@ const FIGUREN := {
 	"daemon": {"name": "Dämonenkönigin", "modell": "res://modelle/daemon.glb",
 		"klinge_a": Vector3(-0.511, 0.101, 0.414), "klinge_0": Vector3(-0.438, 0.846, 0.331), "klinge_b": Vector3(-0.520, 0.002, 0.425),
 		# Ult: zerspringt mit dem Koerper; ult_aus = Materialien im Ult-Koerper, die waehrend der Ult unsichtbar sind
-		"koerper": "Daemonin", "huelle": ["Innenhaut", "Rock"], "ult_aus": ["Stoff_Top", "Stoff_Hose", "Knopf"], "violett": true, "haut_schatten": true, "x": "unsichtbar"},
+		"koerper": "Daemonin", "huelle": ["Innenhaut", "Rock"], "ult_aus": ["Stoff_Top", "Stoff_Hose", "Knopf"], "violett": true, "haut_schatten": true, "x": "unsichtbar",
+		"rock_wind": true}, # Rock weht im Fahrtwind (gegen die Bewegung), siehe _rock
 }
 static var figur := "ritterin" # Auswahl im Hauptmenue (die gespielte Figur)
 var art := "" # Figur dieser Instanz (leer = figur). Die Uebungspuppe ist die jeweils andere.
@@ -123,6 +128,8 @@ var wippe: SkeletonModifier3D
 var blick: SkeletonModifier3D # Oberkoerper folgt waehrend des Power-ups dem Blick nach oben/unten
 var umhang: SkeletonModifier3D # nur bei der Daemonenkoenigin
 var traegheit: Node3D
+var traegheit_rock: Node3D
+var rock_aussen: Array[Vector3] = [] # je Rock-Kette: waagerechte Richtung vom Becken aus (Skelett-Raum) # eigener Bezugspunkt fuer einen Rock mit Fahrtwind (folgt fast ganz, nur leichte Traegheit)
 var klinge_0 := Vector3.ZERO
 var zoom := 3.6
 var kamera_yaw := 0.0
@@ -387,6 +394,11 @@ func _physik_knochen() -> void:
 	traegheit.top_level = true
 	traegheit.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	add_child(traegheit)
+	if FIGUREN[art].get("rock_wind", false):
+		traegheit_rock = Node3D.new()
+		traegheit_rock.top_level = true
+		traegheit_rock.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+		add_child(traegheit_rock)
 	var ketten: Array = []
 	for b in skelett.get_bone_count():
 		var n := skelett.get_bone_name(b)
@@ -407,13 +419,18 @@ func _physik_knochen() -> void:
 		sim.set_drag(i, 0.30 if haar else 0.38)
 		sim.set_gravity(i, 0.25 if haar else 0.35)
 		sim.set_gravity_direction(i, Vector3.DOWN)
-		sim.set_radius(i, 0.02)
+		sim.set_radius(i, 0.03 if traegheit_rock and not haar else 0.02)
 		sim.set_enable_all_child_collisions(i, true)
 		sim.set_center_from(i, SpringBoneSimulator3D.CENTER_FROM_NODE)
-		sim.set_center_node(i, sim.get_path_to(traegheit))
+		sim.set_center_node(i, sim.get_path_to(traegheit_rock if traegheit_rock and not haar else traegheit))
 		if not haar:
 			rock_ketten.append(i)
-			rock_faktor.append(0.4 if k in ["rock3", "rock9"] else 1.0)
+			# Richtung der Kette vom Becken aus (waagerecht, im Modell): der Fahrtwind trifft vor allem den Rock hinten und an den Seiten
+			var aussen := skelett.get_bone_global_rest(skelett.find_bone(k + "_0")).origin - skelett.get_bone_global_rest(skelett.find_bone("hips")).origin
+			aussen.y = 0.0
+			rock_aussen.append(aussen.normalized())
+			# bei der Ritterin wehen die zwei langen Seitenteile (rock3, rock9) weniger hoch; der Rock der Daemonin ist rundum gleich
+			rock_faktor.append(0.4 if art == "ritterin" and k in ["rock3", "rock9"] else 1.0)
 	rock_sim = sim
 	# Koerper als Kapseln, damit Haare und Rock nicht hindurchfallen
 	_kapsel(sim, "chest", "neck", 0.105)
@@ -1835,10 +1852,28 @@ func _rock(delta: float) -> void:
 			hoch_ziel = 1.0
 	rock_hoch = lerpf(rock_hoch, hoch_ziel, 1.0 - exp(-(12.0 if hoch_ziel > rock_hoch else 26.0) * delta))
 	if rock_sim:
+		var wind: bool = FIGUREN[art].get("rock_wind", false)
+		var vl := velocity.length()
+		# Anteil der Bewegung, der waagerecht ist (Sprint: 1, freier Fall oder Hieb im Stand: 0)
+		var waag := Vector2(velocity.x, velocity.z).length() / maxf(vl, 0.001) if vl > 1.0 else 0.0
+		var gegen := (Vector3(-velocity.x, 0.0, -velocity.z).normalized() + Vector3.UP * ROCK_AUFTRIEB).normalized() if waag > 0.0 else Vector3.UP
+		var gegen_flach := Vector3(gegen.x, 0.0, gegen.z).normalized() if waag > 0.0 else Vector3.ZERO
 		for j in rock_ketten.size():
 			var h := rock_hoch * rock_faktor[j]
-			rock_sim.set_gravity(rock_ketten[j], lerpf(0.35, 3.4, h))
-			rock_sim.set_gravity_direction(rock_ketten[j], Vector3(0, lerpf(-1.0, 0.5, h), 0))
+			if wind:
+				# Fahrtwind: beim Sprinten weht der Rock hinten und an den Seiten nach hinten hoch, vorn liegt er an den Beinen.
+				# Im freien Fall und bei Hieben im Stand bauscht er sich rundum etwas auf. Dazu die Schwerkraft, solange kein Wind weht.
+				var o := skelett.global_basis * rock_aussen[j]
+				o.y = 0.0
+				o = o.normalized()
+				var seite := smoothstep(-0.35, 0.5, o.dot(gegen_flach))
+				var kraft := gegen * ROCK_WIND * seite * waag + (o + Vector3.UP * 0.5).normalized() * ROCK_BAUSCH * (1.0 - waag)
+				kraft = Vector3.DOWN * 0.35 * (1.0 - h * (seite * waag + 1.0 - waag)) + kraft * h
+				rock_sim.set_gravity(rock_ketten[j], maxf(kraft.length(), 0.01))
+				rock_sim.set_gravity_direction(rock_ketten[j], kraft.normalized() if kraft.length() > 0.01 else Vector3.DOWN)
+			else:
+				rock_sim.set_gravity(rock_ketten[j], lerpf(0.35, 3.4, h))
+				rock_sim.set_gravity_direction(rock_ketten[j], Vector3(0, lerpf(-1.0, 0.5, h), 0))
 
 func _grenzen() -> void:
 	if global_position.y < -7.0 and lebt():
@@ -1863,6 +1898,8 @@ func _versetzen(p: Vector3) -> void:
 func _traegheit_folgen(weg: Vector3, ganz: bool) -> void:
 	if traegheit:
 		traegheit.global_position += weg if ganz else weg * (Vector3(0.88, 0.95, 0.88) if spezial_zeit > 0.0 else Vector3(0.55, 0.86, 0.55))
+	if traegheit_rock:
+		traegheit_rock.global_position += weg if ganz else weg * ROCK_FOLGEN
 
 func _tarnung_zeichnen(delta: float) -> void:
 	var soll := 1.0 if unsichtbar_zeit > 0.0 else 0.0
