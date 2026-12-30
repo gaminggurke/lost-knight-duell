@@ -21,3 +21,7 @@ Credits (stehen auch im Spiel unter Einstellungen):
 <img width="1920" height="1080" alt="5_Alle_zusammen_Whitechapel" src="https://github.com/user-attachments/assets/dd302ea1-0353-4ffa-a472-3593a622dea8" />
 
 <img width="1920" height="1080" alt="2_Daemonenkoenigin_Whitechapel" src="https://github.com/user-attachments/assets/113b9acc-40f7-4ca3-bbb6-37a8c457b7e6" />
+
+Mitwirkende:
+- gaminggurke
+- Claude (Anthropic), KI-Assistent: Programmierung, 3D-Modellbearbeitung und Tests
