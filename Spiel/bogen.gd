@@ -47,6 +47,8 @@ var halter: Node3D # der Bogen (eigener aus dem Modell oder der Platzhalter)
 var eigener := false
 var sehne_o: MeshInstance3D
 var sehne_u: MeshInstance3D
+var ohr_o: MeshInstance3D # Recurve: Stueck der Sehne, das auf dem Ohr des Wurfarms liegt (Kerbe bis Knie)
+var ohr_u: MeshInstance3D
 var pfeil_hand: MeshInstance3D
 var k_schulter_l := -1
 var k_schulter_r := -1
@@ -67,6 +69,9 @@ var k_u2 := -1
 var kerbe_o := Vector3.ZERO # obere Kerbe im Raum von bogen_o2 (bzw. bogen)
 var kerbe_u := Vector3.ZERO
 var sehne_ruhe := Vector3.ZERO # Sehnenmitte in Ruhe im Raum von bogen
+var ohren := false # Recurve (Frostschuetzin): die Sehne liegt an den Enden auf den Ohren und laeuft erst ab dem Knie gerade
+var knie_o := Vector3.ZERO # oberes Knie im Raum von bogen_o2 (bzw. bogen)
+var knie_u := Vector3.ZERO
 var stand := STAND # Abstand Griff-Sehne in Ruhe
 var vorn_lokal := Vector3.BACK # Schussrichtung im Raum von bogen (von der Sehne weg)
 var hand_r: Node3D # offene rechte Hand (Modell)
@@ -134,6 +139,11 @@ func einrichten(figur: Node3D) -> void:
 		halter.top_level = true
 	sehne_o = _stab(d.get("sehne", Color(0.92, 0.92, 0.95)))
 	sehne_u = _stab(d.get("sehne", Color(0.92, 0.92, 0.95)))
+	if ohren:
+		ohr_o = _stab(d.get("sehne", Color(0.92, 0.92, 0.95)))
+		ohr_u = _stab(d.get("sehne", Color(0.92, 0.92, 0.95)))
+		for x in [ohr_o, ohr_u]:
+			x.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	pfeil_hand = MeshInstance3D.new()
 	pfeil_hand.mesh = pfeil_netz
 	pfeil_hand.top_level = true
@@ -193,7 +203,29 @@ func _eigener_bogen(sk: Skeleton3D) -> void:
 	sehne_ruhe = zu * (sk.get_bone_global_rest(ks).origin if ks >= 0 else (oben + unten) * 0.5)
 	stand = sehne_ruhe.length()
 	vorn_lokal = Vector3(-sehne_ruhe.x, 0.0, -sehne_ruhe.z).normalized()
-	mess.bogen = {"kerbe_o": zu * oben, "kerbe_u": zu * unten, "sehne": sehne_ruhe, "stand": stand}
+	# Recurve: Knie = aeusserste Punkte der Modell-Sehne, die noch auf der Geraden durch die Sehnenmitte liegen. Beim geraden
+	# Bogen (Flammenschuetzin) sind das die Kerben selbst, dann gibt es keine Ohren und die Sehne laeuft von Kerbe zu Kerbe.
+	var ko := oben
+	var ku := unten
+	var yo := -INF
+	var yu := INF
+	for p in punkte:
+		var w := sn.transform * p
+		var l := zu * w
+		if Vector2(l.x - sehne_ruhe.x, l.z - sehne_ruhe.z).length() < 0.003:
+			if l.y > yo:
+				yo = l.y
+				ko = w
+			if l.y < yu:
+				yu = l.y
+				ku = w
+	ko = Vector3(sk.get_bone_global_rest(k_bogen) * Vector3(sehne_ruhe.x, (zu * ko).y, sehne_ruhe.z)) # genau auf der Geraden
+	ku = Vector3(sk.get_bone_global_rest(k_bogen) * Vector3(sehne_ruhe.x, (zu * ku).y, sehne_ruhe.z))
+	ohren = (zu * ko).distance_to(zu * oben) > 0.02 and (zu * ku).distance_to(zu * unten) > 0.02
+	if ohren:
+		knie_o = (sk.get_bone_global_rest(k_o2).affine_inverse() if k_o2 >= 0 else zu) * ko
+		knie_u = (sk.get_bone_global_rest(k_u2).affine_inverse() if k_u2 >= 0 else zu) * ku
+	mess.bogen = {"kerbe_o": zu * oben, "kerbe_u": zu * unten, "sehne": sehne_ruhe, "stand": stand, "ohren": ohren, "knie_o": zu * ko, "knie_u": zu * ku}
 
 ## Eigener Bogen in der Hand: beim Zielen quer zur Schussrichtung (Basis b wie beim Platzhalter: y oben, z zum Ziel),
 ## Wurfarme biegen sich mit der Spannung. Antwort: Lage des Knochens bogen in der Welt.
@@ -576,6 +608,8 @@ func nach_ik() -> void:
 	var griff := hl + b.y * 0.01
 	var spitze_o: Vector3
 	var spitze_u: Vector3
+	var knie_ow := Vector3.ZERO # Recurve: ab hier laeuft die Sehne gerade
+	var knie_uw := Vector3.ZERO
 	var ruhe: Vector3
 	if eigener and k_bogen >= 0:
 		# eigener Bogen: Griff, Kerben und Sehnenmitte kommen aus seinen Knochen
@@ -583,6 +617,13 @@ func nach_ik() -> void:
 		griff = bt.origin
 		spitze_o = sk.global_transform * sk.get_bone_global_pose(k_o2 if k_o2 >= 0 else k_bogen) * kerbe_o
 		spitze_u = sk.global_transform * sk.get_bone_global_pose(k_u2 if k_u2 >= 0 else k_bogen) * kerbe_u
+		if ohren:
+			# Recurve: das Stueck auf dem Ohr bleibt am Wurfarm, gerade laeuft die Sehne erst ab dem Knie
+			knie_ow = sk.global_transform * sk.get_bone_global_pose(k_o2 if k_o2 >= 0 else k_bogen) * knie_o
+			knie_uw = sk.global_transform * sk.get_bone_global_pose(k_u2 if k_u2 >= 0 else k_bogen) * knie_u
+			_linie(ohr_o, spitze_o, knie_ow)
+			_linie(ohr_u, spitze_u, knie_uw)
+			mess.knie = [knie_ow, knie_uw]
 		ruhe = bt * sehne_ruhe
 		mess.bogen_vorn = (bt.basis.orthonormalized() * vorn_lokal).normalized()
 		mess.bogen_oben = bt.basis.orthonormalized().y.normalized()
@@ -603,8 +644,8 @@ func nach_ik() -> void:
 		if hand_r:
 			hand_r.visible = not halten
 	_sehne = ruhe.lerp(hr, zug)
-	_linie(sehne_o, spitze_o, _sehne)
-	_linie(sehne_u, spitze_u, _sehne)
+	_linie(sehne_o, knie_ow if ohren else spitze_o, _sehne)
+	_linie(sehne_u, knie_uw if ohren else spitze_u, _sehne)
 	var zeigen := (haelt or los_gewollt or spann > 0.0) and nachlegen <= 0.0 and _frei()
 	pfeil_hand.visible = zeigen
 	if zeigen:

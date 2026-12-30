@@ -2,7 +2,7 @@ extends SceneTree
 ## Flammenschuetzin mit eigenem Modell (headless, kurz): Bogen aus dem Modell (Kerben, Sehne, Biegen, Drehung beim
 ## Zielen), Zugfaust/offene Hand, Modell-Sehne und -Pfeil aus, Aermel als Stoff (haengen nach unten, keine Fehler),
 ## zweiter Skin ohne Top und Hose.
-## Aufruf: ... -s ../Quellen/bau/test_flamme.gd
+## Aufruf: ... -s ../Quellen/bau/test_flamme.gd [-- frost]   (Standard: flamme; die Frostschuetzin hat dasselbe Modell-Muster)
 var m
 var s
 
@@ -20,7 +20,8 @@ func run() -> void:
 	var K = load("res://karten.gd")
 	K.fest = "whitechapel"
 	var SP = load("res://spielerin.gd")
-	SP.figur = "flamme"
+	var args := OS.get_cmdline_user_args()
+	SP.figur = args[0] if args.size() > 0 else "flamme"
 	SP.gegner_figur = "ritterin"
 	change_scene_to_file("res://main.tscn")
 	await warte(0.5)
@@ -32,7 +33,8 @@ func run() -> void:
 	m.puppe.set_physics_process(false)
 	m.puppe.global_position = s.global_position + Vector3(0, 0, -12)
 	var b = s.bogen
-	print("T: eigener Bogen %s, Knochen bogen %d, Kerben (Raum bogen) %s / %s, Sehnenmitte %s, Stand %.3f m, vorn %s" % [b.eigener, b.k_bogen, b.mess.bogen.kerbe_o.snapped(Vector3.ONE * 0.001), b.mess.bogen.kerbe_u.snapped(Vector3.ONE * 0.001), b.sehne_ruhe.snapped(Vector3.ONE * 0.001), b.stand, b.vorn_lokal.snapped(Vector3.ONE * 0.01)])
+	print("T: Figur %s: eigener Bogen %s, Knochen bogen %d, Kerben (Raum bogen) %s / %s, Sehnenmitte %s, Stand %.3f m, vorn %s" % [s.art, b.eigener, b.k_bogen, b.mess.bogen.kerbe_o.snapped(Vector3.ONE * 0.001), b.mess.bogen.kerbe_u.snapped(Vector3.ONE * 0.001), b.sehne_ruhe.snapped(Vector3.ONE * 0.001), b.stand, b.vorn_lokal.snapped(Vector3.ONE * 0.01)])
+	print("T: Recurve (Ohren) %s, Knie (Raum bogen) %s / %s" % [b.ohren, b.mess.bogen.knie_o.snapped(Vector3.ONE * 0.001), b.mess.bogen.knie_u.snapped(Vector3.ONE * 0.001)])
 	var mo: Node3D = s.modell
 	print("T: Modell-Sehne sichtbar %s, Modell-Pfeil %s, HandR %s, ZugR %s, Umhang (Aermel) %s" % [mo.find_child("Sehne", true, false).visible, mo.find_child("Pfeil", true, false).visible, b.hand_r.visible, b.zug_r.visible, s.umhang != null])
 	await warte(1.5)

@@ -2,7 +2,7 @@ extends SceneTree
 ## Online-Test Flammenschuetzin mit echtem Modell (headless, zwei Instanzen ueber 127.0.0.1): Host spielt die
 ## Flammenschuetzin, Gast die Ritterin. Host: Dash (eigene Animation), ein normaler Pfeil auf den Gast, dann der
 ## Goldpfeil mit fruehem Klick (Schnitt in ult_schuss). Gast: sieht alles an der Netz-Kopie, die Leben sinken bei ihm.
-## Aufruf: bash Quellen/bau/online.sh test_online_flamme.gd
+## Aufruf: bash Quellen/bau/online.sh test_online_flamme.gd [frost]   (Host-Figur, Standard flamme)
 var m
 var netz
 var rolle := "host"
@@ -16,8 +16,9 @@ func warte(x: float) -> void:
 func run() -> void:
 	var args := OS.get_cmdline_user_args()
 	rolle = args[0] if args.size() > 0 else "host"
+	var host_figur: String = args[1] if args.size() > 1 else "flamme"
 	load("res://karten.gd").fest = "ruinen"
-	load("res://spielerin.gd").figur = "flamme" if rolle == "host" else "ritterin"
+	load("res://spielerin.gd").figur = host_figur if rolle == "host" else "ritterin"
 	change_scene_to_file("res://main.tscn")
 	await warte(2.0)
 	m = root.get_node("Main")
@@ -109,6 +110,6 @@ func run() -> void:
 				pfeil_leben = s.leben
 			if g.umhang:
 				aermel_max = maxi(aermel_max, int(g.umhang.kosten))
-		print("T: gast sieht an der Flammenschuetzin: eigene Dash-Animation %s, Ult-Haltung %s, Schnitt in ult_schuss %s, Aermel gerechnet %s (%d us)" % [dash_anim, ult_anim, schnitt, aermel_max > 0, aermel_max])
+		print("T: gast sieht an der Bogenschuetzin (%s): eigene Dash-Animation %s, Ult-Haltung %s, Schnitt in ult_schuss %s, Aermel gerechnet %s (%d us)" % [g.art, dash_anim, ult_anim, schnitt, aermel_max > 0, aermel_max])
 		print("T: gast Leben %d -> nach dem Pfeil %d -> nach dem Goldpfeil %d" % [leben0, pfeil_leben, s.leben])
 	quit()

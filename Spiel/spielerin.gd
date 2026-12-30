@@ -88,11 +88,13 @@ const FIGUREN := {
 		"rock_wind": true, # Rock weht im Fahrtwind (gegen die Bewegung), siehe _rock
 		"bein_kapsel": 0.10}, # Oberschenkel als Kapsel (Radius): sie sind kraeftiger, sonst drueckt das Bein beim Sprinten durch den Rock
 	# Bogenschuetzinnen (PLAN_BOGEN.md): Linksklick spannt, Rechtsklick zielt, E = Dash, X = Eis- bzw. Feuerpfeil.
-	# "platzhalter": bis ihr Modell fertig ist, leiht sich die Frostschuetzin die Ritterin (ohne Schild, mit einfachem Bogen).
-	# Flammenschuetzin: eigenes Modell mit Bogen (bogen.gd), Aermeln als Stoff (umhang.gd, stoff_daten.gd) und zweitem Skin.
-	"frost": {"name": "Frostschützin", "modell": "res://modelle/ritterin.glb", "platzhalter": true, "waffe": "bogen",
-		"klinge_a": Vector3(-0.483, 0.105, 0.392), "klinge_0": Vector3(-0.335, 0.86, 0.185), "klinge_b": Vector3(-0.503, 0.012, 0.419),
-		"koerper": "Ritterin", "ult_aus": ["Stoff_Top", "Stoff_Hose", "Knopf"], "haut_schatten": true, "x": "eis", "ton": "eis",
+	# Beide haben eigene Modelle mit Bogen (bogen.gd; der Recurve der Frostschuetzin: die Sehne liegt an den Enden auf),
+	# Aermeln als Stoff (umhang.gd, stoff_daten.gd) und zweitem Skin.
+	"frost": {"name": "Frostschützin", "modell": "res://modelle/frost.glb", "waffe": "bogen",
+		# klinge_*: nur fuer die Schwertspur und den Finisher, bei den Bogenschuetzinnen ohne Bedeutung (Werte wie bei der Flamme)
+		"klinge_a": Vector3(-0.511, 0.101, 0.414), "klinge_0": Vector3(-0.438, 0.846, 0.331), "klinge_b": Vector3(-0.520, 0.002, 0.425),
+		"koerper": "Frost", "huelle": ["AermelR", "AermelL"], "haut_schatten": true, "x": "eis", "ton": "eis",
+		"rock_wind": true, "bein_kapsel": 0.085,
 		"q_fetzen": Color(0.62, 0.80, 1.0), "q_form": "seide", "q_glanz": "eis", # Goldpfeil: blaue Seidenfetzen und Eiskristalle
 		"effekt": Color(0.55, 0.88, 1.0), "pfeil_schaft": Color(0.94, 0.94, 0.92), "pfeil_feder": Color(0.45, 0.70, 1.0),
 		"bogen_farbe": Color(0.93, 0.94, 0.96), "bogen_zier": Color(0.72, 0.80, 0.92), "sehne": Color(0.90, 0.95, 1.0)},
