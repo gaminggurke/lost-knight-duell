@@ -1,9 +1,9 @@
-# Export fuers Spiel (Kette: flamme_basis -> flamme_teile -> flamme_rig -> flamme_aermel -> flamme_bogen -> flamme_anim -> flamme_ult -> flamme_wippe -> hier; Vorlage daemon_export.py).
+# Export fuers Spiel (Kette: flamme_basis -> flamme_teile -> flamme_rig -> flamme_aermel -> flamme_bogen -> flamme_anim -> flamme_ult -> flamme_wippe -> flamme_unterleib -> hier; Vorlage daemon_export.py).
 # Aufruf: blender -b -Y --python flamme_export.py -- <work/flamme> <ziel.glb>   (Ziel zuerst in /tmp/opencode, danach mit mv -f nach work/flamme/flamme.glb)
 import bpy,sys
 import numpy as np
 W,ZIEL=sys.argv[sys.argv.index('--')+1:][:2]
-bpy.ops.wm.open_mainfile(filepath=W+'/flamme_wippe.blend') # Ult-Koerper (flamme_ult.py) und Brustknochen brustL/brustR (flamme_wippe.py)
+bpy.ops.wm.open_mainfile(filepath=W+'/flamme_unterleib.blend') # Ult-Koerper (flamme_ult.py, Punkt 2 aus flamme_unterleib.py) und Brustknochen brustL/brustR (flamme_wippe.py)
 # Hautglanz wie bei der Daemonin (dezent, auf allen Hautflaechen gleich): im ORM-Bild auf der Haut Rauheit 0,38 und kein Metall,
 # die Ult-Haut (Haut_Ult) ebenso 0,38, damit zwischen Kopf/Haenden und dem Ult-Koerper kein Glanzunterschied entsteht
 HAUT_RAU=.38
