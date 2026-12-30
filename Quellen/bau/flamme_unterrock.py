@@ -399,6 +399,23 @@ for i in FL:
         for l_,li_ in zip(f.loops,p.loop_indices): l_[uvl].uv=uvU[li_].uv
 print('UR neue Haut: Punkte',len(nv),'Flaechen',n_f)
 
+# ---------------------------------------------------------------- 9b. Rockflaechen mit aufgemalter Haut (aus dem Bild-zu-3D-Modell: dort waren die Beine
+# hinter dem Rock in die Rocktextur gemalt). Seit der Klumpen weg ist, sieht man sie als orange Fetzen am Po und im Schritt: sie werden roter Stoff
+# (Material Rock_Stoff = Rock_Innen ohne Backface Culling, beide Seiten sichtbar).
+ms=bpy.data.materials.get('Rock_Stoff') or mr.copy(); ms.name='Rock_Stoff'; ms.use_backface_culling=False
+if ms.name not in [m.name for m in me.materials if m]: me.materials.append(ms)
+MI_S=[m.name for m in me.materials].index(ms.name)
+n_s=0
+for f in bm.faces:
+    if f[ll]!=K['rock']: continue
+    c=f.calc_center_median()
+    if c.z<.84 or c.z>1.06: continue
+    u_=sum((l[uvl].uv for l in f.loops),Vector((0,0)))/len(f.loops)
+    q=CI[min(h_-1,max(0,int(u_.y*h_))),min(w_-1,max(0,int(u_.x*w_)))]
+    hautf=(q[0]>.55) and (q[0]-q[2]>.12) and (q[1]>.35) and (min(q)<=.72)
+    if hautf: f.material_index=MI_S; n_s+=1
+print('UR Rock mit aufgemalter Haut -> roter Stoff:',n_s)
+
 # ---------------------------------------------------------------- 10. Rock-Innenseite: umgedrehte Kopie der Rockflaechen, INNEN nach innen
 bm.normal_update()
 rf_=[f for f in bm.faces if f[ll]==K['rock']]
