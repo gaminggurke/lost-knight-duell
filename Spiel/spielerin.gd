@@ -1006,8 +1006,11 @@ func _dash_start(r := Vector3.ZERO) -> void:
 	stoss = Vector3.ZERO
 	if eigene_dashes:
 		baum.set("parameters/dash_%s/request" % dash_art, AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
-	_ton("schwung", -5.0, 1.4, 0.06)
-	_ton("fluegel", -12.0, 1.6, 0.06)
+	if bogen:
+		_ton("dash_wusch", -4.0, 1.0, 0.08)
+	else:
+		_ton("schwung", -5.0, 1.4, 0.06)
+		_ton("fluegel", -12.0, 1.6, 0.06)
 	_melde("dash", [dash_richtung, dash_art])
 
 func _dash_takt(delta: float) -> void:
@@ -2948,8 +2951,11 @@ func netz_ereignis(n: String, werte: Array) -> void:
 			dash_bild = 0.0
 			if eigene_dashes:
 				baum.set("parameters/dash_%s/request" % dash_art, AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
-			_ton("schwung", -5.0, 1.4, 0.06)
-			_ton("fluegel", -12.0, 1.6, 0.06)
+			if bogen:
+				_ton("dash_wusch", -4.0, 1.0, 0.08)
+			else:
+				_ton("schwung", -5.0, 1.4, 0.06)
+				_ton("fluegel", -12.0, 1.6, 0.06)
 		"getroffen":
 			var aus: Vector3 = werte[1]
 			var zu := aus - global_position

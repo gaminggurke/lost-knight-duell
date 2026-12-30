@@ -10,6 +10,8 @@ Export/
 Quellen/bau/bak/
 Quellen/bau/work/
 Quellen/ton/roh/
+Quellen/ton/an/
+Quellen/ton/wav/
 Quellen/entwurf_*.png
 # Kopien der Spielskripte (Original liegt in Spiel/)
 /Quellen/*.gd

@@ -343,8 +343,7 @@ func _eis_start() -> void:
 	posen.clear() # der Halter merkt sich im naechsten Bild die fertige Haltung
 	sk.move_child(halter, -1)
 	_schalen_an()
-	s._ton("e_laden", -4.0, 1.9, 0.04)
-	s._ton("block", -10.0, 1.7, 0.05)
+	s._ton("eis_wachsen", -2.0, 1.0, 0.04)
 	EFFEKTE.stoss(s.get_parent(), s.global_position + Vector3.UP * 0.2, EIS_FARBE, 24, 2.0, 0.035)
 
 func _feuer_start(punkt: Vector3) -> void:
@@ -358,7 +357,7 @@ func _feuer_start(punkt: Vector3) -> void:
 		_setz("z_glut_an", 1.0)
 		_setz("z_naht_an", 0.0)
 		_brandstelle(punkt)
-		s._ton("e_stoss", -5.0, 0.7, 0.05)
+		s._ton("feuer_an", -3.0, 1.0, 0.05)
 	feuer_zeit = 0.0 # ein neuer Feuerpfeil faengt die 10 s von vorn an
 	feuer_schlaege = 0
 	if not ansehen:
@@ -393,7 +392,7 @@ func _physics_process(delta: float) -> void:
 	if not s.lebt() or s.im_finisher:
 		if phase == "eis":
 			_splitter(s.global_position + Vector3.UP * 0.95)
-			s._ton("q_bersten", -3.0, 1.6, 0.04)
+			s._ton("eis_bersten", -2.0, 1.0, 0.05)
 		zuruecksetzen()
 		return
 	zeit += delta
@@ -407,6 +406,7 @@ func _physics_process(delta: float) -> void:
 			var soll := mini(int(floor(feuer_zeit + 0.0001)), int(FEUER))
 			while feuer_schlaege < soll:
 				feuer_schlaege += 1
+				s._ton("feuer_knistern", -9.0, 1.0, 0.08) # je Sekunde ein Stueck Knistern (1,15 s, gehen ineinander ueber)
 				if not ansehen:
 					s.brand_schaden(FEUER_SCHADEN)
 				if not s.lebt():
@@ -495,8 +495,7 @@ func _zerspringen() -> void:
 	var p: Vector3 = s.global_position + Vector3.UP * 0.95
 	_splitter(p)
 	EFFEKTE.stoss(s.get_parent(), p, EIS_FARBE, 40, 4.5, 0.04)
-	s._ton("q_bersten", -3.0, 1.6, 0.04)
-	s._ton("block", -6.0, 2.0, 0.05)
+	s._ton("eis_bersten", -2.0, 1.0, 0.05)
 	_fluegel_weg(true)
 	_nachwachsen()
 

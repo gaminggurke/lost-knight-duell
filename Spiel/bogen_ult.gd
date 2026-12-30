@@ -401,6 +401,7 @@ func _process(_delta: float) -> void:
 		var hp: Vector3 = b.pfeil_hand.global_position if b.pfeil_hand.visible else s.global_position + Vector3.UP * (1.4 + s.modell.position.y)
 		_gold(func() -> void: EFFEKTE.stoss(s.get_parent(), hp, GOLD_HELL, 22, 2.0, 0.03))
 		_ton("q_laden", -5.0, 1.3)
+		_ton("goldstaub", -6.0, 1.0)
 	if alt < ZIELEN and t >= ZIELEN and schuss_zeit < 0.0:
 		_ton("q_bereit", -10.0, 1.35)
 	_kleidung(t)

@@ -38,6 +38,7 @@ var getroffen_cb: Callable # bogen.gd: Trefferzeichen und X-Ladung
 var einschlag_cb: Callable # Goldpfeil (bogen_ult.gd): grosser Einschlag (Punkt, Normale, in einer Kaempferin?)
 var aura_mat: ShaderMaterial # Goldpfeil: Leuchten um den Pfeil
 var glitzer: CPUParticles3D # Goldpfeil: goldene Funken entlang der Bahn
+var _vorbei := false # Zischen beim Vorbeifliegen schon gespielt
 var _durch: Array = [] # geschuetzte Kaempferinnen (Startschutz, Dash): durch sie fliegt er hindurch
 var _durch_rids: Array[RID] = []
 var orbs: Node = null
@@ -247,6 +248,21 @@ func _ausrichten() -> void:
 	var d := v.normalized()
 	global_basis = Basis.looking_at(d, Vector3.UP if absf(d.y) < 0.98 else Vector3.FORWARD)
 
+## Pfeil der Gegnerin fliegt dicht an der Kamera (den Ohren) vorbei: kurzes Zischen
+func _vorbei_pruefen(a: Vector3, b: Vector3) -> void:
+	if not is_instance_valid(schuetzin) or not (schuetzin.get("puppe") or schuetzin.get("netz")):
+		return
+	var k := get_viewport().get_camera_3d()
+	if k == null:
+		return
+	var c := k.global_position
+	var ab := b - a
+	var t := clampf((c - a).dot(ab) / maxf(ab.length_squared(), 0.000001), 0.0, 1.0)
+	var p := a + ab * t
+	if t < 1.0 and p.distance_to(c) < 2.4:
+		_vorbei = true
+		TON.ort("pfeil_vorbei", p, -4.0, 1.0, 0.08)
+
 func _physics_process(delta: float) -> void:
 	if steckt > 0.0:
 		steckt -= delta
@@ -264,6 +280,8 @@ func _physics_process(delta: float) -> void:
 	else:
 		v.y -= SCHWERE * delta
 	var b := a + v * delta
+	if not _vorbei:
+		_vorbei_pruefen(a, b)
 	# Orbs sammeln nur die normalen Pfeile (der Goldpfeil soll nicht an einem Orb verpuffen)
 	if echt and art != "gold" and orbs and is_instance_valid(orbs) and orbs.has_method("pfeil") and orbs.pfeil(a, b, schuetzin):
 		_verpuffen(b)
@@ -383,7 +401,7 @@ func _treffen(g: Node3D, p: Vector3, kopf: bool) -> bool:
 		EFFEKTE.funken(get_parent(), p, -v.normalized(), Color(1.0, 0.85, 0.5), 10, 5.0, 60.0)
 		queue_free()
 		return true
-	TON.ort("treffer", p, -10.0 if kopf else -14.0, 1.25 if kopf else 1.1, 0.06)
+	TON.ort("pfeil_kopf" if kopf else "pfeil_koerper", p, -5.0 if kopf else -7.0, 1.0, 0.06)
 	EFFEKTE.funken(get_parent(), p, -v.normalized(), FARBEN.get(art, FARBEN[""]) if art != "" else Color(1.0, 0.92, 0.8), 8 if art == "" else 18, 3.0, 50.0)
 	if art == "gold":
 		if einschlag_cb.is_valid():
@@ -444,7 +462,7 @@ func _stecken(p: Vector3, n: Vector3) -> void:
 	streif.visible = false
 	steckt = STECKEN
 	EFFEKTE.funken(get_parent(), p, n, Color(0.75, 0.70, 0.62), 6, 2.5, 45.0)
-	TON.ort("schritt", p, -12.0, 1.6, 0.1)
+	TON.ort("pfeil_wand", p, -7.0, 1.0, 0.08)
 	if art != "":
 		EFFEKTE.stoss(get_parent(), p + n * 0.05, FARBEN[art], 14, 2.2, 0.035)
 		if licht:

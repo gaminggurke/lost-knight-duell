@@ -18,3 +18,21 @@ GERÄUSCHE (alle CC0 1.0, frei ohne Nennung nutzbar, für das Spiel geschnitten 
 - Schwert, Treffer, Zauber, Schritte, Donner, Glas: Kenney, rubberduck (100/80/75 CC0 SFX),
   Lavender "Organic Wooshes", Warfork, plinkfx, sfx-kit
   über https://github.com/Robj1925/free-sfx-library
+
+BOGENSCHÜTZINNEN (alle CC0 1.0, USC-Klangbibliotheken "SSE Library" und "Red Library" auf archive.org,
+geschnitten, gefiltert und geschichtet mit Quellen/ton/bogen_toene.py, Rohdateien: Quellen/ton/roh_laden.sh)
+- Spannen (bogen_spannen1-3): Red Library, Foley Props 2, R22-34 "Light Wood Creaks"; Creaks, R04-51 "Creaky Wood"
+- Abschuss (bogen_schuss1-4): SSE Library, Weapons, "Shooting arrows from bow; indoors"; Red Library,
+  Foley Props 3, R25-12 "Large Plucked Bow on Wood"; SSE Weapons, "Five arrows whoosh by"
+- Pfeil in Wand und Boden (pfeil_wand1-4): SSE Weapons, "Hard arrow thuds into soft wood",
+  "Hard arrow thud into wooden post", "Arrow being shot into hard wood"
+- Pfeil im Körper und im Kopf (pfeil_koerper1-4, pfeil_kopf1-2): SSE Weapons, "Shooting person with arrow",
+  beim Kopf dazu das Knacken aus "Hard arrow thuds into soft wood"
+- Pfeil fliegt dicht vorbei (pfeil_vorbei1-3): SSE Weapons, "Five arrows whoosh by"
+- Eis wächst (eis_wachsen): Red Library, Foley Props 4, R04-38 "Crackling and Crunching"; SSE Glass,
+  "Small glass breaks"; SSE Ice, "Cement slab falling onto ice"
+- Eis zerspringt (eis_bersten1-2): SSE Ice, "Dropping large piece of ice onto cement" und
+  "Cement slab falling onto ice"; SSE Glass, "Small glass breaks"
+- Feuer (feuer_an, feuer_knistern1-4): SSE Fire, "Flare whoosh" und "Heavy fire crackle"
+- Dash der Bogenschützinnen (dash_wusch1-3): SSE Swooshes, "Processed swishes"
+- Goldstaub beim Goldpfeil (goldstaub): SSE Magic, "Genie appearing from and returning to a bottle"

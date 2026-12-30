@@ -336,7 +336,7 @@ func takt(delta: float) -> void:
 		if spann_zeit <= 0.0:
 			# neuer Pfeil aus Licht in der Hand
 			EFFEKTE.stoss(s.get_parent(), pfeil_hand.global_position if pfeil_hand.visible else s.global_position + Vector3.UP * 1.35, _farbe(), 10, 1.6, 0.02)
-			_ton("schwung", -22.0, 1.7)
+			_ton("bogen_spannen", -15.0, 1.0)
 		spann_zeit += delta
 		spann = minf(1.0, spann_zeit / SPANN_ZEIT)
 		if los_gewollt and spann_zeit >= MIN_ZEIT:
@@ -433,7 +433,7 @@ func _schuss() -> void:
 	var tempo := lerpf(TEMPO.x, TEMPO.y, k) * (1.1 if art != "" else 1.0)
 	p.starten(s, start, d * tempo, art, sk, kk, true, x_netze[art] if art != "" else pfeil_netz)
 	s.melde_schuss(start, d * tempo, art)
-	_ton("schwung", -9.0 + 4.0 * k, 1.35 - 0.25 * k)
+	_ton("bogen_schuss", -8.0 + 4.0 * k, 1.1 - 0.12 * k)
 	if art != "":
 		_ton("e_laden", -10.0, 1.6)
 		x_pfeil = ""
@@ -447,7 +447,7 @@ func netz_schuss(start: Vector3, geschw: Vector3, art: String) -> void:
 	var p := PFEIL.new()
 	s.get_parent().add_child(p)
 	p.starten(s, start, geschw, art, 0, 0, false, x_netze[art] if x_netze.has(art) else pfeil_netz)
-	_ton("schwung", -9.0, 1.2)
+	_ton("bogen_schuss", -5.0, 1.0)
 	nachlegen = NACHLEGEN
 	if art != "":
 		x_pfeil = ""
@@ -458,7 +458,7 @@ func getroffen(kopf: bool, schaden: int, laden: bool) -> void:
 	treffer_zeit = Time.get_ticks_msec() * 0.001
 	treffer_kopf = kopf
 	if not s.puppe and not s.netz:
-		TON.spiel("treffer", -8.0 if kopf else -14.0, 1.55 if kopf else 1.25, 0.04)
+		TON.spiel("pfeil_kopf" if kopf else "pfeil_koerper", -7.0 if kopf else -13.0, 1.1 if kopf else 1.0, 0.04)
 	if laden:
 		s._x_laden(schaden)
 
