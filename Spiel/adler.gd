@@ -298,7 +298,7 @@ func _unhandled_input(ev: InputEvent) -> void:
 	if not (ev is InputEventKey and ev.pressed and not ev.echo):
 		return
 	var s := _spielerin()
-	if s == null or not s.steuerbar or not s.lebt():
+	if s == null or not s.steuerbar or not s.lebt() or s.eingefroren():
 		return
 	# keycode = Beschriftung der Taste, passt so auch auf der deutschen Tastatur
 	if ev.keycode == KEY_F and zustand == WARTET and _nah(s):

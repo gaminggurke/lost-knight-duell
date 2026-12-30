@@ -1,7 +1,8 @@
 extends SceneTree
 ## Ruckler beim ersten Einsatz grosser Attacken messen (mit Grafik, z. B. gamescope headless).
 ## Aufruf: ... -s ../Quellen/bau/test_ruckler.gd -- <figur> <aktionen> [menue=<s>]
-##   figur: ritterin | daemon, aktionen: z. B. q,e,x,y (jede zweimal hintereinander), menue: Sekunden im Hauptmenue
+##   figur: ritterin | daemon | frost | flamme, aktionen: z. B. q,e,x,y,eis,feuer (jede zweimal hintereinander),
+##   menue: Sekunden im Hauptmenue
 ## Ausgabe je Einsatz: "T: <figur> <aktion><nr> max <ms> ms ..."
 var _letzt := 0
 var _bilder: Array = [] # [ms seit Start, Bildzeit in ms]
@@ -109,6 +110,14 @@ func run() -> void:
 					s.x_ladung = s.X_LADUNG
 					s.x_faehigkeit()
 					await fenster("X%d" % nr, 7.5)
+				"eis", "feuer":
+					# Eis- bzw. Feuerpfeil trifft den Uebungsgegner (zustand.gd)
+					p.zustand_fx.zuruecksetzen()
+					await warte(0.3)
+					var t_cpu := Time.get_ticks_usec()
+					p.treffer(p.global_position + Vector3(0, 1.2, 4), 20, 0.0, false, a, p.global_position + Vector3.UP * 1.2)
+					print("T: %s%d Treffer-Aufruf %.1f ms" % [a, nr, (Time.get_ticks_usec() - t_cpu) / 1000.0])
+					await fenster("%s%d" % [a, nr], 4.0)
 				"y":
 					var ad = m.adler
 					ad.zuruecksetzen()

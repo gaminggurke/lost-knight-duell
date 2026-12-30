@@ -242,3 +242,14 @@ Regeln beim Bau:
   - Dash-Nachbilder: nur Skelett und sichtbare Körpernetze in der fertigen Haltung (nach_ik hält sie fest). Vorher kopierte jedes Nachbild das ganze Modell mit Partikeln und Lichtern; ein Figurwechsel währenddessen gab „material is null“.
   - Pfeile fliegen durch geschützte Gegnerinnen (Startschutz, Dash-Schutz, tot, Finisher) hindurch und bleiben nicht stecken.
   - Tests: Quellen/bau/test_bogen.gd (Schaden, Schild, X, Dash, Orbs, Übungsgegner), test_bogen_arme.gd (Hände), test_bogen_bild.gd + bogen_bild.sh (Bilder, GPU), test_laden.gd (alle Skripte laden).
+- 30.12. Stufe B (Eis- und Feuerpfeil, Spiel/zustand.gd, für alle vier Figuren) fertig und getestet:
+  - Eis: wächst in 0,6 s von unten nach oben, darunter verschwindet die Kleidung (zweiter Skin unter einer Eishülle mit Rissen, dazu Kristalle). 3 s eingefroren ab dem Treffer: Haltung und Animation stehen still (letzter Skelett-Modifier hält alle Knochen), in der Luft hängt sie fest. Dann zerspringt das Eis (Splitter) mit Flügeln bzw. Umhang, die Kleidung wächst in 4 s von unten mit leuchtender Naht in ihrer Farbe nach, Flügel bzw. Umhang zuletzt (0,45 s). Bis dahin kein Fliegen, aus der Luft fällt sie.
+  - Feuer: 15 + 8 je Sekunde für 10 s (genau 10 Schläge = 95), ein neuer Feuerpfeil fängt die 10 s neu an. Die Kleidung brennt in 2 s von der Trefferstelle aus weg (verkohlte, glühende Ränder, Asche, Glut, Flammen an den Knochen), Flügel bzw. Umhang verbrennen mit. Fliegt sie, fällt sie; Laufen, Hiebe und Block gehen weiter. Danach Nachwachsen wie beim Eis.
+  - Schild von vorn blockt beides. Eis sperrt Hiebe, E, Q, X, Bogen und Adler. Ult und Power-up (X der Ritterin) beenden Eis und Feuer (sie brauchen dieselben Netze). Tod im Eis: es zerspringt noch.
+  - Online: Die Getroffene entscheidet und meldet „zustand“, die andere Seite zeigt nur die Bilder. Brandschaden zählt nur bei der Getroffenen (Leben kommt über sync.gd).
+  - HUD: Flügelfeld blau (Eis) bzw. orange (Feuer) mit Strich, solange der Flug gesperrt ist.
+  - Gefunden: Wurde eine Figur mitten im Eis entfernt (Menü, Figurwechsel), hingen eigene Materialien an Netzen, die gleich mit freigegeben wurden („material is null“ im Headless-Test). zustand.gd setzt jetzt beim Verlassen der Szene alles zurück.
+  - Feuer war anfangs ein weißer Fleck (Licht saß im Körper, Flammen zu hell): Licht jetzt 0,7 m vor ihr, Flammen wie die des Adlers.
+  - Vorwärmen: ein gemeinsames Shader-Objekt je Art für alle Figuren. Erster Eistreffer 30 ms (vorher 43 ms, ohne Vorwärmen 60 ms), Feuer ohne Ruckler.
+  - Tests: Quellen/bau/test_zustand.gd (headless), test_zustand_bild.gd + zustand_bild.sh (Bilder, GPU), test_ruckler.gd mit den Aktionen eis,feuer, test_online.gd (Host Eis, Gast Feuer). Bilder: ~/Bilder/Lost-Knight-Duell Bogenschuetzinnen/spiel_stufeB_*.jpg.
+- Als Nächstes: Stufe C (Goldpfeil-Q, bogen_ult.gd).

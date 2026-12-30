@@ -1,6 +1,7 @@
 extends SceneTree
 ## Online-Test (headless, zwei Instanzen ueber 127.0.0.1): Host waehlt Whitechapel in der Lobby, Gast bekommt sie,
-## Host startet, beide pruefen Karte, Startpunkte und Rundenbeginn.
+## Host startet, beide pruefen Karte, Startpunkte und Rundenbeginn. Im Duell: Host trifft mit einem Eispfeil, Gast
+## mit einem Feuerpfeil (zustand.gd): beide Seiten muessen dasselbe zeigen, Brandschaden zaehlt nur bei der Getroffenen.
 ## Aufruf: bash Quellen/bau/online.sh
 var m
 var netz
@@ -18,6 +19,21 @@ func zeige(t: String) -> void:
 	var g = m.get_node_or_null("Gegnerin")
 	print("T: %s %s aktiv %s laedt '%s' netz.karte '%s' Spielerin %s Gegnerin %s Runde %s online %s" % [rolle, t, K.aktiv, m.karte_laedt(), netz.karte, s.global_position,
 		g.global_position if g else Vector3.ZERO, m.sync.runde if m.sync else -1, m.online])
+
+func zustand_zeigen() -> void:
+	var s = m.get_node("Spielerin")
+	var g = m.get_node_or_null("Gegnerin")
+	print("T: %s Zustand: selbst '%s' Leben %d, Gegnerin (Kopie) '%s' Leben %d" % [rolle, s.zustand_fx.phase, s.leben, g.zustand_fx.phase if g else "-", g.leben if g else -1])
+
+## Pfeil der Art a trifft die Gegnerin (Netz-Kopie: die Getroffene entscheidet auf ihrer Seite)
+func pfeil_auf_gegnerin(a: String, schaden: int) -> void:
+	var s = m.get_node("Spielerin")
+	var g = m.get_node_or_null("Gegnerin")
+	if g == null:
+		print("T: %s FEHLER keine Gegnerin" % rolle)
+		return
+	g.schutz = 0.0
+	print("T: %s %spfeil auf die Gegnerin: %s" % [rolle, a, g.treffer(s.global_position, schaden, 0.0, false, a, g.global_position + Vector3.UP * 1.2)])
 
 func run() -> void:
 	var args := OS.get_cmdline_user_args()
@@ -45,7 +61,10 @@ func run() -> void:
 		netz.starten()
 		await warte(10.0)
 		zeige("im duell")
-		await warte(4.0)
+		pfeil_auf_gegnerin("eis", 20)
+		await warte(1.5)
+		zustand_zeigen()
+		await warte(2.5)
 		zeige("ende")
 	else:
 		await warte(1.5)
@@ -56,7 +75,10 @@ func run() -> void:
 		zeige("lobby")
 		await warte(10.0)
 		zeige("im duell")
-		await warte(4.0)
+		pfeil_auf_gegnerin("feuer", 15)
+		await warte(1.5)
+		zustand_zeigen()
+		await warte(2.5)
 		zeige("ende")
 	var c := ConfigFile.new()
 	c.load("user://einstellungen.cfg")

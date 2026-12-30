@@ -221,6 +221,12 @@ func _fluegel_feld(p: Vector2) -> void:
 	else:
 		var warn: bool = spielerin.flug_rest < 3.0 and spielerin.fliegt and fmod(Time.get_ticks_msec() * 0.001, 0.4) < 0.2
 		flaeche.draw_rect(Rect2(p + Vector2(0, 60.0 * (1.0 - voll)), Vector2(68, 60.0 * voll)), Color(1.0, 0.3, 0.15, 0.7) if warn else Color(0.35, 0.62, 0.95, 0.45))
+	# Eis- oder Feuerpfeil: Fluegel bzw. Umhang fehlen, bis die Kleidung nachgewachsen ist
+	var gesperrt: bool = spielerin.flug_gesperrt()
+	if gesperrt:
+		var feuer: bool = spielerin.zustand_fx.brennt()
+		flaeche.draw_rect(r, Color(1.0, 0.35, 0.08, 0.40) if feuer else Color(0.45, 0.78, 1.0, 0.40))
+		f = Color(0.45, 0.45, 0.5)
 	if spielerin.bogen:
 		# Bogenschuetzinnen fliegen mit Gewand und Baendern: ein wehendes Band
 		var t := Time.get_ticks_msec() * 0.001 * (3.0 if spielerin.fliegt else 0.8)
@@ -238,6 +244,8 @@ func _fluegel_feld(p: Vector2) -> void:
 			var m := p + Vector2(34, 36)
 			flaeche.draw_colored_polygon(PackedVector2Array([m + Vector2(3 * s, 4), m + Vector2(8 * s, -10), m + Vector2(20 * s, -19), m + Vector2(29 * s, -17),
 				m + Vector2(25 * s, -6), m + Vector2(20 * s, 3), m + Vector2(13 * s, 10)]), f)
+	if gesperrt:
+		flaeche.draw_line(p + Vector2(12, 50), p + Vector2(56, 10), Color(1.0, 0.92, 0.88, 0.95), 3.0, true)
 	if ruhe > 0.0:
 		_schreib(p + Vector2(0, 41), "%d" % ceili(ruhe), 28, Color(1.0, 0.75, 0.7), 68, HORIZONTAL_ALIGNMENT_CENTER)
 	elif spielerin.fliegt:

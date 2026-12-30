@@ -44,6 +44,7 @@ const BLICK := preload("res://blick.gd")
 const UMHANG := preload("res://umhang.gd")
 const FARBE := preload("res://farbe.gd")
 const BOGEN := preload("res://bogen.gd")
+const ZUSTAND := preload("res://zustand.gd")
 # Bogenschuetzinnen (PLAN_BOGEN.md 4.2): E = Dash
 const DASH_WEITE := 5.5
 const DASH_DAUER := 0.2
@@ -311,6 +312,10 @@ func _ready() -> void:
 		bogen.name = "Bogen"
 		add_child(bogen)
 		bogen.einrichten(self)
+	zustand_fx = ZUSTAND.new()
+	zustand_fx.name = "Zustand"
+	add_child(zustand_fx)
+	zustand_fx.einrichten(self)
 	FARBE.violett = FIGUREN[figur].get("violett", false) # wieder die Farbe der eigenen Figur
 	FARBE.ton = FIGUREN[figur].get("ton", "")
 # ---------------------------------------------------------------- Animation
@@ -632,7 +637,7 @@ func besondere_attacke() -> void:
 	if bogen:
 		_dash_start()
 		return
-	if not lebt() or ult_zeit > 0.0 or spezial_zeit > 0.0 or hieb_sturz > 0.0 or spezial_pause > 0.0:
+	if not lebt() or ult_zeit > 0.0 or spezial_zeit > 0.0 or hieb_sturz > 0.0 or spezial_pause > 0.0 or eingefroren():
 		return
 	if angriff_zeit > 0.0:
 		for k in [1, 2, 3]:
@@ -1051,6 +1056,48 @@ func dash_rest() -> int:
 func eingefroren() -> bool:
 	return zustand_fx != null and zustand_fx.eingefroren()
 
+## Eis oder Feuer: Fluegel bzw. Umhang sind weg, bis die Kleidung nachgewachsen ist
+func flug_gesperrt() -> bool:
+	return zustand_fx != null and zustand_fx.flug_gesperrt()
+
+## zustand.gd: ein Eispfeil hat getroffen. Alles bricht ab, in der Luft haengt sie fest.
+func eis_start() -> void:
+	for n in ["attack1", "attack2", "attack3", "blockhit", "hit", "spezial", "sturz", "aufprall", "hsturz", "haufprall"]:
+		baum.set("parameters/%s/request" % n, AnimationNodeOneShot.ONE_SHOT_REQUEST_ABORT)
+	angriff_zeit = 0.0
+	vorgemerkt = false
+	blockt = false
+	block_kraft = 0.0
+	baum.set("parameters/block/blend_amount", 0.0)
+	fliegt = false
+	faellt = false
+	stoss = Vector3.ZERO
+	velocity = Vector3.ZERO
+	if spezial_zeit > 0.0:
+		_spezial_ende()
+	hieb_sturz = 0.0
+	if dash_zeit > 0.0:
+		_dash_ende()
+	if bogen:
+		bogen.abbrechen()
+
+## zustand.gd: ein Feuerpfeil hat getroffen. Fliegt sie, faellt sie (Laufen, Angriff und Block gehen weiter).
+func brand_start() -> void:
+	if fliegt:
+		fliegt = false
+		faellt = true
+
+## zustand.gd: Brandschaden (jede Sekunde). Kein Finisher, laedt kein X, Leben kommt online ueber sync.gd an.
+func brand_schaden(n: int) -> void:
+	if not lebt() or im_finisher or netz:
+		return
+	leben = maxi(0, leben - n)
+	verletzt.emit()
+	_blitzen()
+	if leben <= 0:
+		_tarnung_ende()
+		_sterben(false)
+
 ## Mitte des Kopfes (Welt): Trefferkugel fuer Kopftreffer (pfeil.gd)
 var _kopf_k := -2
 func kopf_mitte() -> Vector3:
@@ -1081,7 +1128,7 @@ func x_faehigkeit() -> void:
 		return
 	if FIGUREN[art].get("x", "") != "unsichtbar":
 		return
-	if not lebt() or x_ladung < X_LADUNG or ult_zeit > 0.0 or unsichtbar_zeit > 0.0:
+	if not lebt() or x_ladung < X_LADUNG or ult_zeit > 0.0 or unsichtbar_zeit > 0.0 or eingefroren():
 		return
 	unsichtbar_zeit = UNSICHTBAR_DAUER
 	x_ladung = 0
@@ -1103,8 +1150,9 @@ func _x_laden(schaden: int) -> void:
 
 ## Ritterin: Ruestung springt ab, 6 s im Ult-Koerper, leuchtende Lichtstaebe fliegen in Blickrichtung
 func _power_start() -> void:
-	if not lebt() or x_ladung < X_LADUNG or ult_zeit > 0.0 or power_zeit > 0.0 or spezial_zeit > 0.0:
+	if not lebt() or x_ladung < X_LADUNG or ult_zeit > 0.0 or power_zeit > 0.0 or spezial_zeit > 0.0 or eingefroren():
 		return
+	zustand_fx.zuruecksetzen() # Power-up braucht dieselben Netze
 	power_zeit = POWER_DAUER
 	x_ladung = 0
 	stachel_takt = 0.35
@@ -1421,7 +1469,7 @@ func orb() -> bool:
 func ulti() -> void:
 	if bogen:
 		return # Goldpfeil der Bogenschuetzinnen: bogen_ult.gd (folgt)
-	if not lebt() or not steuerbar or ult_zeit > 0.0 or spezial_zeit > 0.0 or hieb_sturz > 0.0 or ult_ladung < ULT_ORBS:
+	if not lebt() or not steuerbar or ult_zeit > 0.0 or spezial_zeit > 0.0 or hieb_sturz > 0.0 or ult_ladung < ULT_ORBS or eingefroren():
 		return
 	for k in [1, 2, 3]:
 		baum.set("parameters/attack%d/request" % k, AnimationNodeOneShot.ONE_SHOT_REQUEST_FADE_OUT)
@@ -1436,6 +1484,7 @@ func ulti() -> void:
 	if power_zeit > 0.0:
 		power_zeit = 0.0
 		power_effekt.sofort_aus()
+	zustand_fx.zuruecksetzen() # die Verwandlung loescht auch Feuer (und braucht dieselben Netze)
 	ult_zeit = 0.0001
 	ult_effekt.start()
 	baum.set("parameters/ult/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
@@ -1472,7 +1521,7 @@ func _ult_ende() -> void:
 func angreifen() -> void:
 	if bogen:
 		return # Bogenschuetzinnen schiessen (bogen.gd)
-	if not lebt() or spezial_zeit > 0.0 or ult_zeit > 0.0 or hieb_sturz > 0.0:
+	if not lebt() or spezial_zeit > 0.0 or ult_zeit > 0.0 or hieb_sturz > 0.0 or eingefroren():
 		return
 	if unsichtbar_zeit > 0.0:
 		_tarnung_ende()
@@ -2201,14 +2250,14 @@ func _physics_process(delta: float) -> void:
 	var ein := Vector3(_taste(KEY_D) - _taste(KEY_A), 0, _taste(KEY_S) - _taste(KEY_W)).limit_length(1.0)
 	if not lebt() or not steuerbar:
 		ein = Vector3.ZERO
-	if puppe and lebt():
+	if puppe and lebt() and not eingefroren():
 		ein = _puppe_kampf(delta)
 	if power_zeit > 0.0:
 		power_zeit -= delta
 		if power_zeit <= 0.0:
 			power_zeit = 0.0001
 			_power_ende()
-		elif lebt():
+		elif lebt() and not eingefroren():
 			_stachel_schiessen(delta)
 	if not stacheln.is_empty():
 		_stacheln_fliegen(delta)
@@ -2318,7 +2367,7 @@ func _physics_process(delta: float) -> void:
 			velocity.y = minf(velocity.y, -1.5)
 	else:
 		velocity.y -= schwerkraft * (1.9 if faellt else 1.0) * delta
-		if hoch and velocity.y < 2.6 and flug_ruhe <= 0.0:
+		if hoch and velocity.y < 2.6 and flug_ruhe <= 0.0 and not flug_gesperrt():
 			fliegt = true
 	hoch_vorher = hoch
 	# Unsichtbare Grenze rund um die Karte (Rechteck oder Strassenrand, karten.gd)
@@ -2733,6 +2782,7 @@ func netz_ereignis(n: String, werte: Array) -> void:
 				power_zeit = 0.0
 				_netz_an.x = false
 				power_effekt.sofort_aus()
+			zustand_fx.zuruecksetzen()
 			ult_effekt.start()
 			baum.set("parameters/ult/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
 		"q_mitte":
@@ -2742,6 +2792,7 @@ func netz_ereignis(n: String, werte: Array) -> void:
 				bogen.x_laden(String(FIGUREN[art].get("x", "eis")))
 			elif FIGUREN[art].get("x", "") == "power":
 				stachel_takt = 0.35
+				zustand_fx.zuruecksetzen()
 				power_effekt.an()
 				_ton("e_laden", -4.0, 1.3, 0.0)
 			else:
@@ -2751,6 +2802,9 @@ func netz_ereignis(n: String, werte: Array) -> void:
 		"schuss":
 			if bogen:
 				bogen.netz_schuss(werte[0], werte[1], String(werte[2]))
+		"zustand":
+			# Eis- oder Feuerpfeil hat sie getroffen (die Getroffene hat entschieden): nur die Bilder
+			zustand_fx.treffer(String(werte[0]), werte[1], true)
 		"dash":
 			dash_richtung = werte[0]
 			dash_art = String(werte[1])

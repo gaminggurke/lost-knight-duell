@@ -142,6 +142,13 @@ func _figur(art: String, p: Vector3) -> void:
 			_koerper(x.mesh, x.get_meta("ult"), null, 0.0) # Ruestung in der Ult
 	for n: Array in pw.netze:
 		_koerper((n[0] as MeshInstance3D).mesh, n[1], null, 0.0) # X der Ritterin: Ruestung reisst auf, Ult-Koerper
+	# Eis- und Feuerpfeil (zustand.gd): Kleidung mit Eis-, Brand- und Nahtkante, Eishuelle, Kristalle, Flammen, Splitter
+	var zf = fig.zustand_fx
+	if zf:
+		for e: Array in zf.vorwaermen_liste():
+			_koerper(e[0], e[1], null, 0.0)
+		for g2: GeometryInstance3D in zf.vorwaermen_teilchen():
+			lager.add_child(g2)
 
 ## Feste Kopie eines Koerperteils mit den Materialien "mats" (je Flaeche, null = eigenes Material des Netzes)
 func _koerper(m: Mesh, mats: Array, overlay: Material, durchsichtig: float) -> void:
