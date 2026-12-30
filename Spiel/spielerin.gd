@@ -98,7 +98,7 @@ const FIGUREN := {
 		"bogen_farbe": Color(0.93, 0.94, 0.96), "bogen_zier": Color(0.72, 0.80, 0.92), "sehne": Color(0.90, 0.95, 1.0)},
 	"flamme": {"name": "Flammenschützin", "modell": "res://modelle/flamme.glb", "waffe": "bogen",
 		"klinge_a": Vector3(-0.511, 0.101, 0.414), "klinge_0": Vector3(-0.438, 0.846, 0.331), "klinge_b": Vector3(-0.520, 0.002, 0.425),
-		"koerper": "Flamme", "huelle": ["AermelR", "AermelL"], "ult_aus": ["Stoff_Top", "Stoff_Hose", "Knopf"], "haut_schatten": true, "x": "feuer", "ton": "feuer",
+		"koerper": "Flamme", "huelle": ["AermelR", "AermelL"], "haut_schatten": true, "x": "feuer", "ton": "feuer",
 		"rock_wind": true, "bein_kapsel": 0.085,
 		"q_fetzen": Color(0.80, 0.08, 0.06), "q_form": "blatt", "q_glanz": "glut", # Goldpfeil: rote Bluetenblaetter und Glut
 		"effekt": Color(1.0, 0.45, 0.15), "pfeil_schaft": Color(0.09, 0.08, 0.08), "pfeil_feder": Color(0.85, 0.12, 0.08),
