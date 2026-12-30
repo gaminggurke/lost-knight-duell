@@ -27,7 +27,7 @@ func bild(name: String, winkel: float, abstand: float, hoehe: float, ziel_hoehe:
 	var z: Vector3 = s.modell.global_position + Vector3.UP * ziel_hoehe
 	cam.global_position = z + vor.rotated(Vector3.UP, winkel) * abstand + Vector3.UP * hoehe
 	cam.look_at(z, Vector3.UP)
-	await process_frame
+	await RenderingServer.frame_post_draw
 	root.get_texture().get_image().save_jpg("%s/%s_%d_%s.jpg" % [ordner, f, nr, name], 0.9)
 	print("T: bild %s_%d_%s rock_hoch %.2f" % [f, nr, name, s.rock_hoch])
 	nr += 1
@@ -55,6 +55,7 @@ func run() -> void:
 	await warte(3.0)
 	m = root.get_node("Main")
 	cam = Camera3D.new()
+	cam.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	cam.fov = 40.0
 	root.add_child(cam)
 	m.menue._los()

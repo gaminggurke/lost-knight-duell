@@ -210,7 +210,7 @@ for s in 'RL':
 bm.faces.ensure_lookup_table()
 for f in bm.faces:
     if f[ll] in (K['beinR'],K['beinL']):
-        c=np.array(f.calc_center_median())[None]; d_,_s=unter_schnitt(c)
+        c=np.array(f.calc_center_median())[None]; d_=schnitt_abst(c,'R' if f[ll]==K['beinR'] else 'L')
         if d_[0]<0 and c[0,2]>.5: f[lw]=1
 wf=[f for f in bm.faces if f[lw]]; print('UR Flaechen weg gesamt',len(wf))
 bmesh.ops.delete(bm,geom=wf,context='FACES')
@@ -226,7 +226,11 @@ for v in mu.vertices:
 FU=np.empty(nu*4,np.float32); mu.color_attributes['Farbe'].data.foreach_get('color',FU); FU=FU.reshape(-1,4)[:,:3]
 HB=np.array([nd for nd in bpy.data.materials['Haut_Ult'].node_tree.nodes if nd.type=='BSDF_PRINCIPLED'][0].inputs['Base Color'].default_value[:3])
 arm=WU[:,[i for i,g in enumerate(gu) if g.startswith(('upperarm','forearm','hand','clav'))]].sum(1)>1e-3
-dU,sU=unter_schnitt(U)
+# Die Oberschenkel liegen in der Ausgangspose dicht beieinander. An der
+# Innenseite ist die geometrisch naechste Beinachse nicht immer die eigene.
+# Das intakte Ult-Rig kennt die Seite auch dort eindeutig.
+sU=np.where(WU[:,gu.index('thighR')] >= WU[:,gu.index('thighL')],0,1)
+dU=np.where(sU==0,schnitt_abst(U,'R'),schnitt_abst(U,'L'))
 selv=(~arm)&(U[:,2]<=ZOBEN)&(U[:,2]>.5)&(dU<=UNTER)
 UP=[np.array(p.vertices) for p in mu.polygons]
 fsel=np.array([selv[p].all() for p in UP])
@@ -243,7 +247,7 @@ for f0 in np.nonzero(fsel)[0]:
     if len(ids)>len(best): best=ids
 bmU.free(); FL=sorted(best); vi=np.unique(np.concatenate([UP[i] for i in FL])); neu_i={int(j):k for k,j in enumerate(vi)}
 print('UR Ult-Bereich: Flaechen',len(FL),'von',int(fsel.sum()),'Punkte',len(vi),'z %.3f-%.3f'%(U[vi,2].min(),U[vi,2].max()))
-Q=U[vi].copy(); NQ=NU[vi]; dQ=dU[vi]; sQ=sU[vi]
+Q=U[vi].copy(); NQ=NU[vi]; sQ=sU[vi]
 nb=[[] for _ in vi]
 for i in FL:
     p=UP[i]
@@ -265,7 +269,7 @@ for k in range(len(vi)):
     co,nn,_,dd=h; nn=Vector(nn)
     if nn.dot(Vector(NQ[k]))<0: nn=-nn
     if dd>.002 and abs((p-co).dot(nn))<.85*dd: continue
-    dcut=float(unter_schnitt(np.array(co[:])[None])[0][0])
+    dcut=float(schnitt_abst(np.array(co[:])[None],'R' if sQ[k]==0 else 'L')[0])
     ziel[k]=np.array((co-nn*(.0008+.0007*float(ss((dcut+.003)/.006))))[:]); hat[k]=True
 OFF=np.where(hat[:,None],ziel-Q,0.0)
 # Weg ueber die Flaeche zum naechsten angelegten Punkt (Kantenlaengen)
@@ -282,7 +286,7 @@ for _ in range(60):
 # Uebergang 8 cm und stark geglaettet (mit 4 cm gab es am unteren Po eine sichtbare Delle ueber dem Strumpfband)
 fo=np.where(hat,1.0,ss(1-weg/.08))
 O2=np.where(hat[:,None],OFF,OFF[nah]*fo[:,None]); O2=glaetten(O2,10,hat)
-Q=Q+O2; fb=ss((dQ+.05)/.04)
+Q=Q+O2
 ol=np.linalg.norm(OFF[hat],axis=1) if hat.any() else np.zeros(1)
 print('UR Anlegen an die alte Beinflaeche: Punkte',int(hat.sum()),'Verschiebung mm median %.2f max %.2f, Uebergang bis 8 cm: Punkte %d'%(np.median(ol)*1000,ol.max()*1000,int(((fo>0)&~hat).sum())))# b) unter Rock und Obi: aussen liegt das verbliebene Netz (Rock, Rumpf, ohne helle Reste). Fuer jeden Hautpunkt wird waagerecht von
 # aussen zur Hueftachse gestrahlt und die erste von aussen sichtbare Huelle mit Normale zur Hueftachse hin gesucht; liegt die Haut
@@ -345,7 +349,7 @@ mr=(~hat)&(Q[:,2]>.84)&(Q[:,2]<.99)
 print('UR Unter Rock/Obi: roh >0',int((t_raw>0).sum()),'max %.1f mm'%(t_raw.max()*1000),'weich >0',int((t>0).sum()),'max %.1f mm'%(t.max()*1000),'Ruecken p50/95/max',np.round(np.percentile(t[mr&(Q[:,1]>0)]*1000,[50,95,100]),1).tolist(),'vorn',np.round(np.percentile(t[mr&(Q[:,1]<=0)]*1000,[50,95,100]),1).tolist(),'Taille max %.1f mm'%(t[(~hat)&(Q[:,2]>=1.0)].max()*1000))
 fac=np.where(rq>1e-9,np.clip((rq-t)/np.maximum(rq,1e-9),0,1),1.0)
 Q[:,0]=cx+(Q[:,0]-cx)*fac; Q[:,1]=cy+(Q[:,1]-cy)*fac
-# ---------------------------------------------------------------- 7. Gewichte: Ult; am Band und unter dem Obi weich in die des Netzes
+# ---------------------------------------------------------------- 7. Gewichte: Ult-Beinbindung beibehalten, unter dem Obi weich in die Gewichte des Rumpfs
 for g in gu:
     if g not in fl.vertex_groups: fl.vertex_groups.new(name=g)
 gi={g.name:g.index for g in fl.vertex_groups}
@@ -353,20 +357,19 @@ def kd_aus(vs):
     kd=KDTree(len(vs))
     for i,v in enumerate(vs): kd.insert(v.co,i)
     kd.balance(); return kd
-bein_v={s:[v for v in bm.verts if any(f[ll]==K['bein'+s] for f in v.link_faces)] for s in 'RL'}
 obi_v=[v for v in bm.verts if any(f[ll]==K['rumpf'] for f in v.link_faces) and not any(dl in () for _ in ()) and sum(w for gidx,w in v[dl].items() if gn[gidx].startswith('rock'))<.01 and v.co.z>1.0]
-KB={s:kd_aus(bein_v[s]) for s in 'RL'}; KO=kd_aus(obi_v)
+KO=kd_aus(obi_v)
 ft=ss((Q[:,2]-1.03)/.05)
 GW=[]
 for k,j in enumerate(vi):
     w={gi[gu[g]]:float(WU[j,g]) for g in np.nonzero(WU[j]>1e-4)[0]}
-    for f_,kd,vs in ((fb[k],KB['R' if sQ[k]==0 else 'L'],bein_v['R' if sQ[k]==0 else 'L']),(ft[k],KO,obi_v)):
-        if f_<=0: continue
-        co,i,dd=kd.find(Q[k]); wf_={g_:x for g_,x in vs[i][dl].items()}
+    f_=ft[k]
+    if f_>0:
+        co,i,dd=KO.find(Q[k]); wf_={g_:x for g_,x in obi_v[i][dl].items()}
         w={g_:(1-f_)*w.get(g_,0)+f_*wf_.get(g_,0) for g_ in set(w)|set(wf_)}
     top=sorted(w.items(),key=lambda x:-x[1])[:4]; sm=sum(x for _,x in top)
     GW.append({g_:x/sm for g_,x in top if x>1e-4})
-print('UR Gewichte: Uebergang Band',int((fb>0).sum()),'Obi',int((ft>0).sum()),'Punkte; Einfluesse max',max(len(w) for w in GW))
+print('UR Gewichte: Uebergang Obi',int((ft>0).sum()),'Punkte; Einfluesse max',max(len(w) for w in GW))
 
 # ---------------------------------------------------------------- 8. Farbe: genau die Vertexfarbe "Farbe" des Ult-Koerpers (Hautschattierung wie im zweiten Skin, Material
 # Haut_Ult wie dort). Keine Angleichung an die Textur: keine eingebackenen Schatten, keine Flecken; die Farbe laeuft ueber Bund und Strumpfband

@@ -4,7 +4,7 @@ extends CanvasLayer
 signal spielen      # neues Spiel
 signal hauptmenue
 signal figur_wechseln(ziel: String) # "" = naechste Figur
-signal gegner_wechseln # Training: Figur des Uebungsgegners weiterschalten
+signal gegner_wechseln(ziel: String)
 signal karte_wechseln(name: String)
 
 enum {START, SPIEL, PAUSE, ENDE}
@@ -255,16 +255,50 @@ func _process(_d: float) -> void:
 	var b := get_viewport().get_visible_rect().size
 	spalte.position = Vector2(b.x * 0.07 if zustand == START else (b.x - spalte.size.x) * 0.5, (b.y - spalte.size.y) * 0.5)
 
+func _bildreihe(index: int, beschriftung: String, ids: Array, aktiv: String, auswahl: Signal) -> Button:
+	var reihe := HBoxContainer.new()
+	knoepfe.add_child(reihe)
+	knoepfe.move_child(reihe, index)
+	var label := _label(20, GOLD)
+	label.reparent(reihe)
+	label.custom_minimum_size.x = 265
+	label.text = beschriftung
+	var gewaehlt: Button
+	for id: String in ids:
+		var b := Button.new()
+		b.icon = load("res://vorschau/%s.png" % id)
+		b.expand_icon = true
+		b.custom_minimum_size = Vector2(62, 62)
+		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		b.tooltip_text = KARTEN.name_von(id) if index == 3 else str(SPIELERIN.FIGUREN[id].name)
+		var stil := _kasten(Color(0.06, 0.06, 0.09), GOLD if id == aktiv else Color(GOLD, 0.4))
+		stil.set_border_width_all(4 if id == aktiv else 1)
+		for rand in [SIDE_LEFT, SIDE_RIGHT, SIDE_TOP, SIDE_BOTTOM]:
+			stil.set_content_margin(rand, 5)
+		b.add_theme_stylebox_override("normal", stil)
+		reihe.add_child(b)
+		b.pressed.connect(TON.klick.bind("wahl"))
+		b.pressed.connect(auswahl.emit.bind(id))
+		if id == aktiv:
+			gewaehlt = b
+	return gewaehlt
+
 func start_zeigen(knopf := 0) -> void:
 	zustand = START
 	get_tree().paused = false
 	_zeigen("Lost Knight", 110, "Duell – zwei Kämpfer, fünf Runden", [
-		["Training", _los], ["Figur: " + SPIELERIN.FIGUREN[SPIELERIN.figur].name, figur_wechseln.emit],
-		["Gegner: " + SPIELERIN.FIGUREN[SPIELERIN.gegner_figur if SPIELERIN.gegner_figur != "" else SPIELERIN.standard_gegner(SPIELERIN.figur)].name, gegner_wechseln.emit],
-		[_karten_text(), func(): karte_wechseln.emit(KARTEN.naechste(_karte_ziel()))],
-		["Online-Duell", online_zeigen], ["Steuerung", _hilfe_zeigen], ["Einstellungen", _einstellungen_zeigen], ["Beenden", _beenden]])
+		["Training", _los], ["Online-Duell", online_zeigen], ["Steuerung", _hilfe_zeigen],
+		["Einstellungen", _einstellungen_zeigen], ["Beenden", _beenden]])
+	var gegner := SPIELERIN.gegner_figur if SPIELERIN.gegner_figur != "" else SPIELERIN.standard_gegner(SPIELERIN.figur)
+	var bilder := [
+		_bildreihe(1, "Figur: " + SPIELERIN.FIGUREN[SPIELERIN.figur].name, SPIELERIN.FIGUREN.keys(), SPIELERIN.figur, figur_wechseln),
+		_bildreihe(2, "Gegner: " + SPIELERIN.FIGUREN[gegner].name, SPIELERIN.FIGUREN.keys(), gegner, gegner_wechseln),
+		_bildreihe(3, _karten_text(), KARTEN.REIHE, _karte_ziel(), karte_wechseln)]
 	_startseite = true
-	knoepfe.get_child(knopf).grab_focus()
+	if knopf in [1, 2, 3]:
+		bilder[knopf - 1].grab_focus()
+	else:
+		knoepfe.get_child(knopf).grab_focus()
 
 ## Karte, die gerade gilt (oder im Hintergrund laedt)
 func _karte_ziel() -> String:
@@ -483,7 +517,7 @@ func online_zeigen(meldung := "") -> void:
 	var steam: bool = netz != null and netz.steam_da()
 	var z: String = "Über Steam gegen Freunde – du spielst als %s" % netz.mein_name if steam else (netz.steam_fehler if netz else "Online-Duell nicht verfügbar")
 	_zeigen("Online-Duell", 72, z, [["Duell erstellen", _erstellen], ["Mit Code beitreten", _code_beitreten],
-		["Direkt per IP", _direkt_zeigen], ["Zurück", start_zeigen.bind(3)]])
+		["Direkt per IP", _direkt_zeigen], ["Zurück", start_zeigen.bind(4)]])
 	seite = "online"
 	_code_feld = _feld("Code eingeben", 8)
 	knoepfe.add_child(_code_feld)

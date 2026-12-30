@@ -203,6 +203,8 @@ func karte_waehlen(n: String, merken := true) -> void:
 		ResourceLoader.load_threaded_get(KARTEN.daten()[_karte_laedt].modell) # alte Anfrage abschliessen
 	if n == KARTEN.aktiv:
 		_karte_laedt = ""
+		if menue:
+			menue.karte_gewechselt()
 		return
 	_karte_laedt = n
 	ResourceLoader.load_threaded_request(KARTEN.daten()[n].modell)
@@ -307,10 +309,9 @@ func _figur_wechseln(ziel := "") -> void:
 	_hauptmenue()
 	menue.start_zeigen(1)
 
-## Training: Figur des Uebungsgegners weiterschalten (alle vier)
-func _gegner_wechseln() -> void:
-	var jetzt: String = SPIELERIN.gegner_figur if SPIELERIN.gegner_figur != "" else SPIELERIN.standard_gegner(SPIELERIN.figur)
-	SPIELERIN.gegner_figur = SPIELERIN.naechste_figur(jetzt)
+## Training: gewaehlte Figur als Uebungsgegner verwenden
+func _gegner_wechseln(ziel: String) -> void:
+	SPIELERIN.gegner_figur = ziel
 	menue.start_zeigen(2)
 
 ## Figur nach SPIELERIN.figur neu aufbauen
