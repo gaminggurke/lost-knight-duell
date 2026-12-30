@@ -336,19 +336,23 @@ func _ende_auffrischen() -> void:
 	if seite != "ende" or not is_instance_valid(_revanche_knopf):
 		return
 	var z := _ende_grund
+	var st: Vector2i = netz.revanche_stand()
+	var viele: bool = st.y > 2
 	if netz.gegner_id == 0:
 		_revanche_knopf.text = "Revanche"
 		_revanche_knopf.disabled = true
-		z += "\nDein Gegner hat das Duell verlassen."
+		z += "\nAlle anderen haben das Spiel verlassen."
 	elif netz.ich_revanche:
-		_revanche_knopf.text = "Warte auf %s…" % (netz.gegner_name if netz.gegner_name != "" else "Gegner")
+		_revanche_knopf.text = ("Warte auf die anderen (%d/%d)…" % [st.x, st.y]) if viele else "Warte auf %s…" % (netz.gegner_name if netz.gegner_name != "" else "Gegner")
 		_revanche_knopf.disabled = true
 		if netz.gegner_revanche:
 			z += "\nRevanche! Gleich geht es los…"
 	else:
-		_revanche_knopf.text = "Revanche"
+		_revanche_knopf.text = "Revanche (%d/%d)" % [st.x, st.y] if viele and st.x > 0 else "Revanche"
 		_revanche_knopf.disabled = false
-		if netz.gegner_revanche:
+		if viele and st.x > 0:
+			z += "\n%d von %d wollen eine Revanche!" % [st.x, st.y]
+		elif netz.gegner_revanche:
 			z += "\n%s will eine Revanche!" % (netz.gegner_name if netz.gegner_name != "" else "Dein Gegner")
 	zusatz.text = z
 	zusatz.visible = z != ""
@@ -559,8 +563,8 @@ func lobby_zeigen() -> void:
 	get_tree().paused = false
 	var liste := [["Verlassen", _verlassen]]
 	if netz.ist_host:
-		liste.push_front(["Duell starten", func(): netz.starten()])
-	_zeigen("Duell-Lobby", 64, "", liste)
+		liste.push_front(["Spiel starten", func(): netz.starten()])
+	_zeigen("Lobby (bis zu %d)" % netz.MAX_SPIELER, 64, "", liste)
 	zusatz.add_theme_font_size_override("font_size", 24)
 	seite = "lobby"
 	_online_leeren()
@@ -622,7 +626,7 @@ func lobby_zeigen() -> void:
 		b.add_theme_stylebox_override("hover_pressed", an)
 		_figur_knoepfe[f] = b
 	var lg := _text(24, Color(0.86, 0.86, 0.9), raster)
-	lg.text = "Gegner"
+	lg.text = "Mitspielerinnen"
 	_l_gegner = _text(26, Color(0.95, 0.93, 0.88), raster)
 	# Kartenwahl: der Host waehlt, der Gast sieht die Wahl (seine Karte laedt dann schon im Hintergrund)
 	var lk := _text(24, Color(0.86, 0.86, 0.9), raster)
@@ -674,20 +678,27 @@ func _lobby_auffrischen() -> void:
 	var t: String = netz.status
 	if netz.gegner_id != 0 and netz.gegner_name != "" and netz.gegner_version == netz.VERSION:
 		var p := ("Ping %d ms" % netz.ping_ms) if netz.ping_ms > 0 else "Ping wird gemessen…"
+		var n: int = netz.mitspieler.size() + 1
 		if netz.ist_host:
-			t = "%s ist beigetreten – %s" % [netz.gegner_name, p]
+			t = ("%s ist beigetreten – %s" % [netz.gegner_name, p]) if n == 2 else "%d von %d in der Lobby – %s" % [n, netz.MAX_SPIELER, p]
+			t += "\nBis zu %d können mitspielen (jede gegen jede)." % netz.MAX_SPIELER
 		else:
-			t = "Verbunden mit %s – %s\nWarte, bis %s das Duell startet." % [netz.gegner_name, p, netz.gegner_name]
+			var hn := String(netz.mitspieler.get(1, {}).get("name", netz.gegner_name))
+			t = "Verbunden mit %s – %s, %d von %d in der Lobby\nWarte, bis %s das Spiel startet." % [hn, p, n, netz.MAX_SPIELER, hn]
 	elif netz.gegner_id != 0 and netz.gegner_name == "":
 		t = "Verbunden – warte auf Antwort…"
 	_l_status.text = t
 	_l_ich.text = "Du (%s)" % netz.mein_name
 	for f in _figur_knoepfe:
 		_figur_knoepfe[f].set_pressed_no_signal(f == netz.meine_figur)
-	if netz.gegner_id != 0 and netz.gegner_figur != "":
-		_l_gegner.text = "%s: %s" % [netz.gegner_name, SPIELERIN.FIGUREN[netz.gegner_figur].name]
-	else:
-		_l_gegner.text = "—"
+	var zeilen: Array = []
+	var ids: Array = netz.mitspieler.keys()
+	ids.sort()
+	for p in ids:
+		var e: Dictionary = netz.mitspieler[p]
+		var nm: String = e.name if e.name != "" else "…"
+		zeilen.append("%s: %s" % [nm, SPIELERIN.FIGUREN[e.figur].name] if SPIELERIN.FIGUREN.has(e.figur) else nm)
+	_l_gegner.text = "\n".join(zeilen) if not zeilen.is_empty() else "—"
 	var laedt := _karte_ziel() != KARTEN.aktiv
 	for k in _karten_knoepfe:
 		_karten_knoepfe[k].set_pressed_no_signal(k == _karte_ziel())

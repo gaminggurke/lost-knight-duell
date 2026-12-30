@@ -17,6 +17,9 @@ var gegner: Node = null # Uebungspuppe bzw. spaeter der andere Spieler: Leiste r
 var sync: Node = null # Online-Duell (sync.gd): Rundenstand oben in der Mitte
 var gegner_name := "" # Online: Name der Gegnerin ueber ihrer Leiste
 var ping := -1 # Online: Ping in ms (klein oben rechts), -1 = unbekannt
+var gegnerinnen: Array = [] # Online mit mehr als zwei: alle anderen (kleine Leisten rechts)
+var zuschauen_text := "" # Online: eigene Figur besiegt, wem man gerade zuschaut
+var _kills: Array = [] # [Text, Restzeit, eigener Kill]
 
 func _ready() -> void:
 	schrift = ThemeDB.fallback_font
@@ -70,6 +73,12 @@ func melden(gross: String, klein := "", bleibt := false) -> void:
 		tw.tween_property(meldung, "modulate:a", 0.0, 0.6)
 		tw.parallel().tween_property(unter, "modulate:a", 0.0, 0.6)
 
+## Kurze Zeile oben rechts: wer wen besiegt hat (online)
+func kill_melden(t: String, eigen := false) -> void:
+	_kills.append([t, 5.0, eigen])
+	if _kills.size() > 5:
+		_kills.pop_front()
+
 func ausblenden() -> void:
 	if tw:
 		tw.kill()
@@ -78,6 +87,9 @@ func ausblenden() -> void:
 
 func _process(delta: float) -> void:
 	puls = maxf(0.0, puls - delta * 1.6)
+	for k in _kills:
+		k[1] -= delta
+	_kills = _kills.filter(func(k: Array) -> bool: return k[1] > 0.0)
 	var arg := 0.35 if spielerin.leben <= spielerin.MAX_LEBEN / 5 else 0.0
 	schaden_mat.set_shader_parameter("s", maxf(puls * 0.6, arg))
 	spielerin.ult_blitz = maxf(0.0, spielerin.ult_blitz - delta * 3.2)
@@ -100,14 +112,23 @@ func _schreib(p: Vector2, t: String, g: int, f := Color.WHITE, breit := -1.0, au
 func _malen() -> void:
 	var b := flaeche.size
 	_leiste(Vector2(40, 74), spielerin.FIGUREN[spielerin.art].name, float(spielerin.leben) / spielerin.MAX_LEBEN, false)
-	if is_instance_valid(gegner):
+	var viele: bool = sync != null and sync.aktiv and sync.anzahl() > 2
+	if viele:
+		_leisten_klein(b)
+	elif is_instance_valid(gegner):
 		var gn: String = gegner.FIGUREN[gegner.art].name
 		if sync and sync.aktiv:
 			# Online duerfen beide dieselbe Figur spielen: die Leiste traegt darum auch den Namen
 			gn = "%s (%s)" % [gegner_name if gegner_name != "" else "Gegnerin", gn]
 		_leiste(Vector2(b.x - 560, 74), gn, float(gegner.leben) / gegner.MAX_LEBEN, true)
 	if sync and sync.aktiv:
-		_runden(b)
+		if viele:
+			_runden_viele(b)
+		else:
+			_runden(b)
+		_kills_malen(b)
+		if zuschauen_text != "":
+			_schreib(Vector2(0, b.y - 128.0), zuschauen_text, 26, Color(0.9, 0.92, 1.0), b.x, HORIZONTAL_ALIGNMENT_CENTER)
 	# Unsichtbar: leichter violetter Schleier am Bildrand
 	if spielerin.tarn > 0.0:
 		for i in 6:
@@ -243,6 +264,51 @@ func _runden(b: Vector2) -> void:
 				flaeche.draw_arc(q, 4.5, 0.0, TAU, 14, Color(0.8, 0.78, 0.72, 0.8), 1.5, true)
 	if ping >= 0:
 		_schreib(Vector2(b.x - 160, 30), "Ping %d ms" % ping, 15, Color(0.75, 1.0, 0.75) if ping < 80 else (Color(1.0, 0.9, 0.5) if ping < 160 else Color(1.0, 0.55, 0.5)), 140, HORIZONTAL_ALIGNMENT_RIGHT)
+
+## Online mit mehr als zwei: kleine Leisten der anderen rechts oben untereinander (Name, Figur, Kills)
+func _leisten_klein(b: Vector2) -> void:
+	var y := 64.0
+	for g in gegnerinnen:
+		if not is_instance_valid(g):
+			continue
+		var p: int = sync.peer_von(g)
+		var k: float = float(g.leben) / g.MAX_LEBEN
+		var x := b.x - 360.0
+		var kz := int(sync.kills.get(p, 0))
+		var t := "%s (%s)  –  %d %s" % [sync.name_von(p), g.FIGUREN[g.art].name, kz, "Kill" if kz == 1 else "Kills"]
+		_schreib(Vector2(x, y + 2), t, 16, Color(0.95, 0.93, 0.88) if g.lebt() else Color(0.6, 0.6, 0.6), 320, HORIZONTAL_ALIGNMENT_RIGHT)
+		var r := Rect2(Vector2(x, y + 8), Vector2(320, 14))
+		flaeche.draw_rect(r.grow(2.0), Color(0.03, 0.03, 0.05, 0.75))
+		if k > 0.0:
+			flaeche.draw_rect(Rect2(r.position + Vector2(320 * (1.0 - k), 0), Vector2(320 * k, 14)), Color(0.80, 0.07, 0.10))
+		flaeche.draw_rect(r.grow(2.0), Color(0.85, 0.70, 0.35, 0.9), false, 1.5)
+		y += 46.0
+
+## Online mit mehr als zwei: Runde, eigene Rundensiege und Kills oben in der Mitte
+func _runden_viele(b: Vector2) -> void:
+	var m := Vector2(b.x * 0.5, 0)
+	flaeche.draw_rect(Rect2(m + Vector2(-110, 50), Vector2(220, 66)), Color(0.03, 0.03, 0.05, 0.6))
+	flaeche.draw_rect(Rect2(m + Vector2(-110, 50), Vector2(220, 66)), Color(0.85, 0.70, 0.35, 0.8), false, 2.0)
+	_schreib(m + Vector2(-110, 44), "Runde %d  –  Jede gegen jede" % maxi(1, sync.runde), 16, Color(0.9, 0.88, 0.82), 220, HORIZONTAL_ALIGNMENT_CENTER)
+	var ik := int(sync.kills.get(sync.ich, 0))
+	_schreib(m + Vector2(-110, 92), "%d %s" % [ik, "Kill" if ik == 1 else "Kills"], 34, Color(1.0, 0.92, 0.72), 220, HORIZONTAL_ALIGNMENT_CENTER)
+	var w: int = int(sync.siege.get(sync.ich, 0))
+	for i in sync.SIEGE:
+		var q := m + Vector2(-14.0 * (sync.SIEGE - 1) * 0.5 + i * 14.0, 128)
+		if i < w:
+			flaeche.draw_circle(q, 5.0, Color(1.0, 0.78, 0.32))
+		else:
+			flaeche.draw_arc(q, 4.5, 0.0, TAU, 14, Color(0.8, 0.78, 0.72, 0.8), 1.5, true)
+	if ping >= 0:
+		_schreib(Vector2(b.x - 160, 30), "Ping %d ms" % ping, 15, Color(0.75, 1.0, 0.75) if ping < 80 else (Color(1.0, 0.9, 0.5) if ping < 160 else Color(1.0, 0.55, 0.5)), 140, HORIZONTAL_ALIGNMENT_RIGHT)
+
+## Wer wen besiegt hat: unter der Rundenanzeige, verblasst nach 5 s
+func _kills_malen(b: Vector2) -> void:
+	var y := 160.0
+	for k in _kills:
+		var a := clampf(k[1], 0.0, 1.0)
+		_schreib(Vector2(0, y), k[0], 20, Color(1.0, 0.85, 0.45, a) if k[2] else Color(0.95, 0.93, 0.88, a), b.x, HORIZONTAL_ALIGNMENT_CENTER)
+		y += 26.0
 
 ## Lebensleiste: rot gefuellt, der gerade verlorene Teil leuchtet kurz hell nach
 var nachlauf := {}

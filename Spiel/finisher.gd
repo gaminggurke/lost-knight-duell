@@ -73,6 +73,13 @@ static var _shader_lager := {}
 func starten(o: Node) -> bool:
 	if laeuft or not is_instance_valid(o) or o.abgestuerzt:
 		return false
+	# Mehr als zwei online: nur beim letzten Kill der Runde (sonst nimmt die Szene den anderen die Kamera)
+	var lebende := 0
+	for c in get_parent().get_children():
+		if c != o and c.has_method("finisher_bereit") and c.lebt():
+			lebende += 1
+	if lebende > 1:
+		return false
 	var s := _siegerin_zu(o)
 	if s == null:
 		return false

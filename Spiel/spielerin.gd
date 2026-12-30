@@ -122,6 +122,7 @@ var art := "" # Figur dieser Instanz (leer = figur). Die Uebungspuppe ist die je
 var puppe := false # Uebungsgegner im Training: laeuft allein herum, keine Steuerung, keine Kamera
 var netz := false # Netz-Gegnerin im Online-Duell: Figur der anderen Spielerin, Zustand kommt aus sync.gd
 var sync: Node = null # Online-Duell: Abgleich (sync.gd). Die eigene Figur meldet ihm ihre Aktionen.
+var netz_peer := 0 # Netz-Kopie: Peer-ID der Spielerin, deren Figur sie zeigt
 var violett := false # Effektfarbe dieser Figur (farbe.gd), vor jedem Bild wieder gesetzt
 static var geladen := {} # bleibt im Speicher, damit der Wechsel schnell geht
 
@@ -2764,7 +2765,7 @@ func _melde(n: String, werte := []) -> void:
 func _netz_treffer(aus: Vector3, schaden: int, schutzzeit: float, hieb: bool, art_ := "", punkt := Vector3.INF) -> String:
 	if not lebt() or sync == null:
 		return "nichts"
-	sync.treffer_senden(aus, schaden, schutzzeit, hieb, art_, punkt)
+	sync.treffer_senden(aus, schaden, schutzzeit, hieb, art_, punkt, self)
 	if hieb:
 		return "gesendet"
 	if art_ == "gold":
@@ -2784,7 +2785,7 @@ var _netz_an := {}
 func _netz_takt(delta: float) -> void:
 	schutz = maxf(0.0, schutz - delta)
 	_blitz_takt(delta)
-	var s: Dictionary = sync.abtasten() if sync else {}
+	var s: Dictionary = sync.abtasten(self) if sync else {}
 	if s.is_empty():
 		return
 	var von := global_position

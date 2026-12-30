@@ -117,8 +117,7 @@ func _farben() -> Array:
 	if is_inside_tree():
 		for g in get_tree().get_nodes_in_group("gegner"):
 			if g.has_method("orb_farbe") and g.get_parent() == get_parent():
-				l.append(g.orb_farbe())
-				break
+				l.append(g.orb_farbe()) # online mit bis zu vier: jede Kaempferin bringt ihre Farbe mit
 	if l.size() < 2:
 		var e: String = l[0] if not l.is_empty() else "gold"
 		l = [e, "violett" if e == "gold" else "gold"]

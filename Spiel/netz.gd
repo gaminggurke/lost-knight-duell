@@ -12,7 +12,8 @@ signal beitritt             # Beitritt ueber Steam-Einladung oder Freundesliste 
 
 const SPIELERIN := preload("res://spielerin.gd")
 const KARTEN := preload("res://karten.gd")
-const VERSION := 4                        # beide Seiten muessen dieselbe Fassung haben (2: Kartenwahl, 3: Daecher und Abgrund, 4: Bogenschuetzinnen)
+const VERSION := 5                        # alle muessen dieselbe Fassung haben (2: Kartenwahl, 3: Daecher und Abgrund, 4: Bogenschuetzinnen, 5: bis zu vier)
+const MAX_SPIELER := 4                    # so viele duerfen in eine Lobby (Host mitgezaehlt)
 const KENNZEICHEN := "lost_knight_duell"  # damit fremde Spacewar-Lobbys nicht passen
 const APP_ID := 480                       # Spacewar, kostenlose Test-App von Valve
 const PORT := 24680
@@ -28,7 +29,9 @@ const BETRETEN_OK := 1             # Steam.CHAT_ROOM_ENTER_RESPONSE_SUCCESS
 # ---- Schnittstelle fuer das Spiel (main.gd)
 var aktiv := false        # eine Online-Sitzung laeuft (Lobby oder Duell)
 var ist_host := false
-var gegner_id := 0        # Peer-ID der Gegnerin, 0 = niemand verbunden
+var gegner_id := 0        # Peer-ID der (ersten) anderen, 0 = niemand verbunden; beim Gast immer der Host
+var mitspieler := {}      # Peer-ID -> {name, figur, version, revanche}: alle anderen in der Lobby (beim Gast vom Host gemeldet)
+var _pings := {}          # Host: Peer-ID -> Ping in ms
 var ping_ms := 0          # Hin und zurueck, geglaettet
 var meine_figur := "ritterin"
 var gegner_figur := ""
@@ -169,10 +172,15 @@ func _process(_d: float) -> void:
 	# Ping: alle 0,25 s eine kleine Nachricht mit Zeitstempel, die Gegenseite schickt sie zurueck
 	if gegner_id != 0 and jetzt > _ping_ab:
 		_ping_ab = jetzt + 0.25
-		_ping.rpc_id(gegner_id, Time.get_ticks_usec())
+		if ist_host:
+			for p in mitspieler:
+				if multiplayer.get_peers().has(p):
+					_ping.rpc_id(p, Time.get_ticks_usec())
+		elif multiplayer.get_peers().has(1):
+			_ping.rpc_id(1, Time.get_ticks_usec())
 
 # ---------------------------------------------------------------- Steam-Lobby
-## Neue Lobby fuer zwei: oeffentlich (damit die Code-Suche sie findet), Freunde koennen ueber Steam beitreten
+## Neue Lobby fuer bis zu vier: oeffentlich (damit die Code-Suche sie findet), Freunde koennen ueber Steam beitreten
 func lobby_erstellen() -> void:
 	if not steam:
 		_fehler(steam_fehler)
@@ -183,7 +191,7 @@ func lobby_erstellen() -> void:
 	letzter_fehler = ""
 	status = "Duell wird erstellt…"
 	_warte_bis = Time.get_ticks_msec() * 0.001 + 20.0
-	steam.createLobby(LOBBY_OEFFENTLICH, 2)
+	steam.createLobby(LOBBY_OEFFENTLICH, MAX_SPIELER)
 	geaendert.emit()
 
 func _lobby_erstellt(ergebnis: int, id: int) -> void:
@@ -347,7 +355,7 @@ func einladen() -> void:
 func direkt_hosten(port := PORT) -> void:
 	trennen()
 	var p := ENetMultiplayerPeer.new()
-	var e := p.create_server(port, 1)
+	var e := p.create_server(port, MAX_SPIELER - 1)
 	if e != OK:
 		_fehler("Port %d ist schon belegt. Läuft das Spiel ein zweites Mal?" % port)
 		return
@@ -389,14 +397,14 @@ func eigene_ips() -> PackedStringArray:
 
 # ---------------------------------------------------------------- Verbindung auf und ab
 func _peer_da(id: int) -> void:
-	if gegner_id != 0 and id != gegner_id:
-		# nur zwei Spielerinnen: weitere abweisen
-		if ist_host:
-			multiplayer.multiplayer_peer.disconnect_peer(id)
-		return
-	if not ist_host and id != 1:
-		return
-	gegner_id = id
+	if ist_host:
+		if im_duell or mitspieler.size() >= MAX_SPIELER - 1:
+			multiplayer.multiplayer_peer.disconnect_peer(id) # voll oder das Spiel laeuft schon
+			return
+	elif id != 1:
+		return # Gaeste reden nur mit dem Host (er leitet alles weiter)
+	mitspieler[id] = {"name": "", "figur": "", "version": 0, "revanche": false}
+	_kompat()
 	_warte_bis = 0.0
 	_ping_roh = -1.0
 	ping_ms = 0
@@ -405,41 +413,117 @@ func _peer_da(id: int) -> void:
 	_hallo.rpc_id(id, mein_name, meine_figur, VERSION)
 	if ist_host:
 		_karte.rpc_id(id, host_karte())
+		_liste_senden()
 	verbunden.emit(id)
 	geaendert.emit()
 
 func _peer_weg(id: int) -> void:
-	if id == gegner_id:
-		_gegner_weg.call_deferred("Dein Gegner hat das Duell verlassen.")
+	if mitspieler.has(id):
+		_gegner_weg.call_deferred("%s hat das Spiel verlassen." % _name_von(id) if id != 1 else "Der Gastgeber hat das Spiel verlassen.", id)
 
 func _host_weg() -> void:
-	_gegner_weg.call_deferred("Die Verbindung zum Gastgeber ist abgebrochen.")
+	_gegner_weg.call_deferred("Die Verbindung zum Gastgeber ist abgebrochen.", 1)
 
 func _verbindung_fehlgeschlagen() -> void:
 	_warte_bis = 0.0
 	trennen.call_deferred()
 	_fehler("Verbindung fehlgeschlagen. Stimmen IP und Port, und wartet der Gastgeber schon?")
 
-## Gegnerin ist weg. Im Duell: alles beenden und Main Bescheid geben.
-## In der Lobby wartet der Host einfach auf den naechsten Gegner.
-func _gegner_weg(grund: String) -> void:
-	if gegner_id == 0 and not aktiv:
+func _name_von(id: int) -> String:
+	var n := String(mitspieler.get(id, {}).get("name", ""))
+	return n if n != "" else "Eine Mitspielerin"
+
+## Alte Felder fuer zwei Spielerinnen (Menue, Tests): die erste andere (beim Gast der Host)
+func _kompat() -> void:
+	var ids: Array = mitspieler.keys()
+	ids.sort()
+	if ids.is_empty():
+		gegner_id = 0
+		gegner_figur = ""
+		gegner_name = ""
+		gegner_version = 0
+		gegner_revanche = false
 		return
-	var war_duell := im_duell
-	gegner_id = 0
-	gegner_figur = ""
-	gegner_name = ""
-	gegner_version = 0
-	ich_revanche = false
-	gegner_revanche = false
-	ping_ms = 0
-	im_duell = false
+	var e: Dictionary = mitspieler[ids[0]]
+	gegner_id = ids[0]
+	gegner_figur = e.figur
+	gegner_name = e.name
+	gegner_version = e.version
+	# Revanche: alle anderen wollen
+	gegner_revanche = mitspieler.values().all(func(x: Dictionary) -> bool: return x.revanche)
+	var w := 0
+	for p in _pings:
+		w = maxi(w, int(_pings[p]))
+	if ist_host and w > 0:
+		ping_ms = w
+
+## Host: allen die Liste der Lobby schicken (mit dem Host selbst)
+func _liste_senden() -> void:
+	if not ist_host:
+		return
+	var l := {1: {"name": mein_name, "figur": meine_figur, "version": VERSION, "revanche": ich_revanche}}
+	for p in mitspieler:
+		l[p] = mitspieler[p].duplicate()
+	for p in mitspieler:
+		if multiplayer.get_peers().has(p):
+			_liste.rpc_id(p, l)
+
+@rpc("authority", "call_remote", "reliable")
+func _liste(l: Dictionary) -> void:
+	var ich := multiplayer.get_unique_id()
+	var neu := {}
+	for p in l:
+		if int(p) == ich:
+			continue
+		var e: Dictionary = l[p]
+		neu[int(p)] = {"name": String(e.get("name", "")).substr(0, 32), "figur": String(e.get("figur", "")) if SPIELERIN.FIGUREN.has(String(e.get("figur", ""))) else "ritterin",
+			"version": int(e.get("version", 0)), "revanche": bool(e.get("revanche", false))}
+	mitspieler = neu
+	_kompat()
+	_status_lobby()
+	geaendert.emit()
+
+func _status_lobby() -> void:
+	if im_duell:
+		return
+	var n := mitspieler.size() + 1
+	if mitspieler.values().any(func(x: Dictionary) -> bool: return x.version != 0 and x.version != VERSION):
+		status = "Jemand hat eine andere Spielfassung – bitte alle die neueste Version nehmen."
+	elif ist_host:
+		status = "%d von %d in der Lobby" % [n, MAX_SPIELER] if n > 1 else "Warte auf Mitspielerinnen…"
+	else:
+		status = "Verbunden mit %s – %d von %d in der Lobby" % [String(mitspieler.get(1, {}).get("name", "Gastgeber")), n, MAX_SPIELER]
+
+## Eine andere ist weg. Gast: der Host ist weg, alles beenden. Host: in der Lobby weiter warten,
+## im Spiel geht es mit den uebrigen weiter (main.gd spieler_weg); ist keine mehr da, ist das Spiel entschieden.
+func _gegner_weg(grund: String, id := 0) -> void:
+	if id == 0:
+		id = gegner_id
+	if not mitspieler.has(id) and not aktiv:
+		return
+	if not ist_host and id != 1:
+		return # eine andere Mitspielerin: das meldet der Host mit der neuen Liste
+	mitspieler.erase(id)
+	_pings.erase(id)
+	_kompat()
 	print("Netz: getrennt – ", grund)
-	if ist_host and not war_duell and aktiv:
-		status = "Gegner hat die Lobby verlassen – warte auf Gegner…"
+	if ist_host and aktiv:
+		var m := get_tree().root.get_node_or_null("Main")
+		if im_duell and m and m.has_method("spieler_weg"):
+			m.spieler_weg(id)
+		if mitspieler.is_empty():
+			im_duell = false
+		_status_lobby()
+		if not im_duell and mitspieler.is_empty():
+			status = "%s – warte auf Mitspielerinnen…" % grund.trim_suffix(".")
+		_liste_senden()
 		getrennt.emit(grund)
 		geaendert.emit()
 		return
+	var war_duell := im_duell
+	ich_revanche = false
+	ping_ms = 0
+	im_duell = false
 	trennen()
 	letzter_fehler = grund
 	getrennt.emit(grund)
@@ -471,6 +555,8 @@ func trennen() -> void:
 	gegner_version = 0
 	ich_revanche = false
 	gegner_revanche = false
+	mitspieler.clear()
+	_pings.clear()
 	ping_ms = 0
 	lobby_id = 0
 	code = ""
@@ -498,33 +584,41 @@ func _fehler(text: String) -> void:
 # ---------------------------------------------------------------- Lobby: Namen, Figuren, Start
 @rpc("any_peer", "call_remote", "reliable")
 func _hallo(name_: String, figur: String, version: int) -> void:
-	if multiplayer.get_remote_sender_id() != gegner_id:
+	var von := multiplayer.get_remote_sender_id()
+	if not mitspieler.has(von):
 		return
-	gegner_name = name_.substr(0, 32)
-	gegner_figur = figur if SPIELERIN.FIGUREN.has(figur) else "ritterin"
-	gegner_version = version
-	status = "%s ist beigetreten" % gegner_name if ist_host else "Verbunden mit %s" % gegner_name
-	if version != VERSION:
-		status = "%s hat eine andere Spielfassung – bitte beide die neueste Version nehmen." % gegner_name
+	var e: Dictionary = mitspieler[von]
+	e.name = name_.substr(0, 32)
+	e.figur = figur if SPIELERIN.FIGUREN.has(figur) else "ritterin"
+	e.version = version
+	_kompat()
+	_status_lobby()
+	if ist_host:
+		_liste_senden()
 	geaendert.emit()
 
-## Eigene Figur waehlen und der Gegenseite mitteilen
+## Eigene Figur waehlen und den anderen mitteilen (Gast: ueber den Host)
 func figur_waehlen(f: String) -> void:
 	if not SPIELERIN.FIGUREN.has(f) or im_duell:
 		return
 	meine_figur = f
-	if gegner_id != 0:
-		_figur.rpc_id(gegner_id, f)
+	if ist_host:
+		_liste_senden()
+	elif gegner_id != 0:
+		_figur.rpc_id(1, f)
 	geaendert.emit()
 
 @rpc("any_peer", "call_remote", "reliable")
 func _figur(f: String) -> void:
-	if multiplayer.get_remote_sender_id() != gegner_id or not SPIELERIN.FIGUREN.has(f):
+	var von := multiplayer.get_remote_sender_id()
+	if not ist_host or not mitspieler.has(von) or not SPIELERIN.FIGUREN.has(f):
 		return
-	gegner_figur = f
+	mitspieler[von].figur = f
+	_kompat()
+	_liste_senden()
 	geaendert.emit()
 
-## Karte waehlen (nur der Host): wird gleich geladen und dem Gast gemeldet, der sie ebenfalls schon laedt
+## Karte waehlen (nur der Host): wird gleich geladen und den Gaesten gemeldet, die sie ebenfalls schon laden
 func karte_waehlen(k: String) -> void:
 	if not ist_host or im_duell or not KARTEN.daten().has(k):
 		return
@@ -532,8 +626,9 @@ func karte_waehlen(k: String) -> void:
 	var m := _main()
 	if m:
 		m.karte_waehlen(k)
-	if gegner_id != 0:
-		_karte.rpc_id(gegner_id, k)
+	for p in mitspieler:
+		if multiplayer.get_peers().has(p):
+			_karte.rpc_id(p, k)
 	geaendert.emit()
 
 ## Welche Karte der Host gerade hat (auch wenn sie noch laedt)
@@ -556,64 +651,96 @@ func _karte(k: String) -> void:
 		m.karte_waehlen(k, false)
 	geaendert.emit()
 
-## Revanche nach dem Duell: beide druecken den Knopf, dann startet der Host sofort ein neues Duell
+## Revanche nach dem Spiel: alle druecken den Knopf, dann startet der Host sofort ein neues Spiel
 func revanche() -> void:
 	if gegner_id == 0 or im_duell or ich_revanche:
 		return
 	ich_revanche = true
-	_revanche.rpc_id(gegner_id)
+	if ist_host:
+		_liste_senden()
+	else:
+		_revanche.rpc_id(1)
 	geaendert.emit()
 	_revanche_pruefen()
 
 @rpc("any_peer", "call_remote", "reliable")
 func _revanche() -> void:
-	if multiplayer.get_remote_sender_id() != gegner_id:
+	var von := multiplayer.get_remote_sender_id()
+	if not ist_host or not mitspieler.has(von):
 		return
-	gegner_revanche = true
+	mitspieler[von].revanche = true
+	_kompat()
+	_liste_senden()
 	geaendert.emit()
 	_revanche_pruefen()
+
+## Wie viele wollen gerade eine Revanche (mit mir) und wie viele sind es insgesamt
+func revanche_stand() -> Vector2i:
+	var n := 1 if ich_revanche else 0
+	for e in mitspieler.values():
+		if e.revanche:
+			n += 1
+	return Vector2i(n, mitspieler.size() + 1)
 
 func _revanche_pruefen() -> void:
 	if ist_host and ich_revanche and gegner_revanche and kann_starten():
 		starten()
 
-## Darf der Host jetzt starten?
+## Darf der Host jetzt starten? (mindestens eine andere, alle mit Figur und gleicher Fassung)
 func kann_starten() -> bool:
-	return ist_host and gegner_id != 0 and gegner_figur != "" and gegner_version == VERSION and not im_duell
+	if not ist_host or mitspieler.is_empty() or im_duell:
+		return false
+	for e in mitspieler.values():
+		if e.figur == "" or e.version != VERSION:
+			return false
+	return true
 
-## Host drueckt Start: auf beiden Seiten beginnt das Duell
+## Host drueckt Start: bei allen beginnt das Spiel
 func starten() -> void:
 	if not kann_starten():
 		return
-	_starten.rpc(meine_figur, gegner_figur, host_karte())
+	var figuren := {1: meine_figur}
+	var namen := {1: mein_name}
+	for p in mitspieler:
+		figuren[p] = mitspieler[p].figur
+		namen[p] = mitspieler[p].name
+	_starten.rpc(figuren, namen, host_karte())
 
 @rpc("authority", "call_local", "reliable")
-func _starten(host_figur: String, gast_figur: String, karte_name: String) -> void:
+func _starten(figuren: Dictionary, namen: Dictionary, karte_name: String) -> void:
 	karte = karte_name
-	meine_figur = host_figur if ist_host else gast_figur
-	gegner_figur = gast_figur if ist_host else host_figur
+	var ich := multiplayer.get_unique_id()
+	meine_figur = String(figuren.get(ich, meine_figur))
 	im_duell = true
 	ich_revanche = false
-	gegner_revanche = false
-	status = "Duell läuft"
+	for e in mitspieler.values():
+		e.revanche = false
+	_kompat()
+	status = "Spiel läuft"
 	geaendert.emit()
 	var m := get_tree().root.get_node_or_null("Main")
 	if m and m.has_method("duell_beginnen"):
-		m.duell_beginnen(meine_figur, gegner_figur, karte_name)
-	else:
-		print("Netz: Duell beginnt (%s gegen %s), Main.duell_beginnen fehlt noch" % [meine_figur, gegner_figur])
+		m.duell_beginnen(figuren, namen, karte_name)
 
 # ---------------------------------------------------------------- Ping
 @rpc("any_peer", "call_remote", "unreliable", 2)
 func _ping(t: int) -> void:
 	var von := multiplayer.get_remote_sender_id()
-	if von == gegner_id:
+	if mitspieler.has(von):
 		_pong.rpc_id(von, t)
 
 @rpc("any_peer", "call_remote", "unreliable", 2)
 func _pong(t: int) -> void:
-	if multiplayer.get_remote_sender_id() != gegner_id:
+	var von := multiplayer.get_remote_sender_id()
+	if not mitspieler.has(von):
 		return
 	var ms := (Time.get_ticks_usec() - t) * 0.001
+	if ist_host:
+		_pings[von] = ms if not _pings.has(von) else lerpf(_pings[von], ms, 0.15)
+		var w := 0.0
+		for p in _pings:
+			w = maxf(w, _pings[p])
+		ping_ms = int(w)
+		return
 	_ping_roh = ms if _ping_roh < 0.0 else lerpf(_ping_roh, ms, 0.15)
 	ping_ms = roundi(_ping_roh)

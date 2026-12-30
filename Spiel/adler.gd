@@ -173,10 +173,11 @@ func netz_besitz(wer: Node) -> void:
 	if wer and zustand == WARTET:
 		rekrutieren(wer)
 
-## Der Adler der Gegnerin greift die eigene Figur an (gleiche Flugbahn wie auf ihrer Seite)
-func netz_angriff(h: Vector3, se: Vector3) -> void:
-	var s := _spielerin()
-	if zustand != FOLGT or s == null or not s.lebt() or not is_instance_valid(besitzer):
+## Der Adler einer anderen greift an (gleiche Flugbahn wie auf ihrer Seite). wen: die eigene Figur oder
+## (mehr als zwei Spielerinnen) die Kopie einer dritten; null = die eigene
+func netz_angriff(h: Vector3, se: Vector3, wen: Node = null) -> void:
+	var s: Node = wen if wen else _spielerin()
+	if zustand != FOLGT or s == null or not s.lebt() or not is_instance_valid(besitzer) or s == besitzer:
 		return
 	_los(s)
 	hinten = h
@@ -565,8 +566,11 @@ func _bezier(a: Vector3, b: Vector3, c: Vector3, d: Vector3, t: float) -> Vector
 	var u := 1.0 - t
 	return a * u * u * u + b * 3.0 * u * u * t + c * 3.0 * u * t * t + d * t * t * t
 
-## Letzte halbe Sekunde vor dem Aufprall: jetzt darf das Opfer es merken
+## Letzte halbe Sekunde vor dem Aufprall: jetzt darf das Opfer es merken.
+## Bogenschuetzinnen haben kein Schild: sie werden sofort gewarnt, sobald die andere Y drueckt (abschiessen oder ausweichen).
 func _warnen() -> bool:
+	if is_instance_valid(ziel) and ziel.get("bogen") != null:
+		return true
 	return flug_zeit >= ANLAUF + KURVE + STURZ - WARNUNG
 
 ## Ablauf des Angriffs. Antwort: schlaegt er gerade mit den Fluegeln?
@@ -633,6 +637,8 @@ func _aufprall(p: Vector3, delta: float) -> bool:
 			return true
 		r = urteil
 	else:
+		if sync:
+			sync.angreifer_merken(besitzer) # fuer den Kill, falls sie daran stirbt
 		r = ziel.treffer(p, int(ziel.MAX_LEBEN / 3.0), 1.0)
 		if r == "nichts" and ziel.lebt():
 			# Gerade geschuetzt (kurz nach einem Treffer): noch einen Moment dranbleiben
@@ -1165,7 +1171,8 @@ func _malen() -> void:
 	# Warnung, wenn der Adler auf mich zufliegt (nur kurz vor dem Aufprall)
 	if zustand == ANGRIFF and ziel == s and _warnen():
 		var a := 0.6 + 0.4 * sin(t * 14.0)
-		_schreib(Vector2(0, b.y * 0.22), "Goldener Adler von hinten!  Umdrehen und blocken!", 28, Color(1.0, 0.8, 0.35, a), b.x, HORIZONTAL_ALIGNMENT_CENTER)
+		var warn_text := "Goldener Adler greift an!  Abschießen oder mit E ausweichen!" if s.get("bogen") != null else "Goldener Adler von hinten!  Umdrehen und blocken!"
+		_schreib(Vector2(0, b.y * 0.22), warn_text, 28, Color(1.0, 0.8, 0.35, a), b.x, HORIZONTAL_ALIGNMENT_CENTER)
 
 ## Feld im Stil der anderen Faehigkeiten: goldener Adler, leuchtet solange er bereit ist
 func _feld(p: Vector2, fliegt: bool, t: float) -> void:

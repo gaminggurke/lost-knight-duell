@@ -3,7 +3,7 @@
 Zweite Fassung von Lost Knight: 1 gegen 1, fünf Runden. Gleiche Karte und Ritterin wie im Original, ohne Zombies.
 
 Stand: Grundgerüst (Karte, Ritterin, Bewegung, Angriffe, Lebensleiste, Trainingsmodus).
-Geplant: zweiter Kämpfer, zusätzliche Attacken, Online-Lobby mit Code, fünf Runden.
+Online: Lobby mit Code (Steam) oder Direktverbindung, 2 bis 4 Spielerinnen. Zu zweit Best of 5, ab drei jede gegen jede: Wer besiegt ist, schaut zu (Linksklick wechselt), wer zuerst 3 Runden gewinnt, beendet das Spiel; danach Rangliste nach Kills.
 
 Credits (stehen auch im Spiel unter Einstellungen):
 - Musik: „Tempting Secrets“, „Clash Defiant“, „Five Armies“ von Kevin MacLeod (incompetech.com), CC BY 4.0

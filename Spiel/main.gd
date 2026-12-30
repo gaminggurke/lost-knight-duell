@@ -19,7 +19,12 @@ var orbs: Node3D
 var adler: Node3D # goldener Adler (adler.gd), einmal pro Runde
 var puppe: CharacterBody3D = null # Uebungsgegner im Training: die jeweils andere Figur
 var sync: Node # Abgleich fuers Online-Duell (sync.gd), immer da, damit RPCs ihr Ziel finden
-var gegnerin: CharacterBody3D = null # Online-Duell: Figur der anderen Spielerin
+var gegnerin: CharacterBody3D = null # Online: Figur der (ersten) anderen Spielerin
+var gegnerinnen := {} # Online: Peer-ID -> Netz-Kopie (1 bis 3)
+var zuschauen := false # Online: eigene Figur besiegt, die Kamera folgt einer anderen
+var zuschau_ziel: Node = null
+var zuschau_kamera: Camera3D
+var _zuschau_wechsel := 0.0 # Zuschauen: das Ziel ist besiegt, gleich zur naechsten
 var online := false # ein Online-Duell laeuft
 
 func _ready() -> void:
@@ -398,7 +403,13 @@ func _puppe_besiegt() -> void:
 
 func _verloren() -> void:
 	if online:
-		sync.ich_tot() # Runde vorbei, der Host entscheidet ueber den Rundenstand
+		sync.ich_tot() # der Host entscheidet ueber Runde und Kill
+		# Mehr als zwei: wer besiegt ist, schaut den anderen zu, bis die Runde vorbei ist
+		if sync.anzahl() > 2:
+			var lauf: int = sync.runde
+			await get_tree().create_timer(2.4 + (preload("res://finisher.gd").DAUER if $Spielerin.finisher_tod else 0.0), false).timeout
+			if online and sync.runde_laeuft and sync.runde == lauf and not $Spielerin.lebt():
+				zuschauen_an()
 		return
 	var sturz: bool = $Spielerin.abgestuerzt
 	await get_tree().create_timer((1.8 if sturz else 2.4) + (preload("res://finisher.gd").DAUER if $Spielerin.finisher_tod else 0.0), false).timeout
@@ -406,38 +417,73 @@ func _verloren() -> void:
 		TON.musik("musik_menue")
 		menue.ende_zeigen("Besiegt", "Du bist in den Abgrund gestürzt." if sturz else "Du hast keine Lebenskraft mehr.")
 
-# ---------------------------------------------------------------- Online-Duell
-## Vom Netz-Autoload auf beiden Seiten aufgerufen, sobald die Host-Spielerin "Start" drueckt
-func duell_beginnen(meine: String, gegner: String, karte_name := "") -> void:
+# ---------------------------------------------------------------- Online-Spiel (2 bis 4)
+## Vom Netz-Autoload auf allen Seiten aufgerufen, sobald die Host-Spielerin "Start" drueckt.
+## figuren: Peer-ID -> Figur aller Spielerinnen (auch der eigenen), namen: Peer-ID -> Name.
+## (Alte Form: meine Figur, Figur der Gegnerin als Texte, zwei Spielerinnen.)
+func duell_beginnen(figuren, namen = {}, karte_name := "") -> void:
 	if online:
 		_duell_aufraeumen()
+	var ich := multiplayer.get_unique_id()
+	if figuren is String:
+		# alte Form (Tests): eigene Figur, Figur der anderen; die andere ist der Host bzw. der einzige Gast
+		var andere := 1
+		if multiplayer.is_server():
+			var peers := multiplayer.get_peers()
+			andere = peers[0] if not peers.is_empty() else 2
+		var f := {ich: figuren, andere: String(namen) if namen is String else ""}
+		figuren = f
+		namen = {}
 	if karte_name != "" and (karte_name != KARTEN.aktiv or _karte_laedt != ""):
 		await karte_sofort(karte_name)
+	var meine := String(figuren.get(ich, SPIELERIN.figur))
 	if SPIELERIN.FIGUREN.has(meine):
 		SPIELERIN.figur = meine
 		if $Spielerin.art != meine:
 			_figur_bauen()
-	if not SPIELERIN.FIGUREN.has(gegner):
-		gegner = SPIELERIN.standard_gegner(SPIELERIN.figur)
 	_puppe_weg()
 	_zuruecksetzen()
 	online = true
+	zuschauen_aus()
 	var s: CharacterBody3D = $Spielerin
 	s.sync = sync
 	orbs.sync = sync
 	adler.sync = sync
 	hud.sync = sync
-	gegnerin = CharacterBody3D.new()
-	gegnerin.set_script(SPIELERIN)
-	gegnerin.name = "Gegnerin"
-	gegnerin.art = gegner
-	gegnerin.netz = true
-	gegnerin.sync = sync
-	add_child(gegnerin)
-	gegnerin.start(KARTEN.k().startpunkte[1 if multiplayer.is_server() else 0])
+	gegnerinnen.clear()
+	var ids: Array = figuren.keys()
+	ids.sort()
+	var nr := 0
+	var arten := {}
+	for p in ids:
+		var art := String(figuren[p])
+		if not SPIELERIN.FIGUREN.has(art):
+			art = SPIELERIN.standard_gegner(SPIELERIN.figur)
+		arten[p] = art
+		if p == ich:
+			continue
+		var g := CharacterBody3D.new()
+		g.set_script(SPIELERIN)
+		g.name = "Gegnerin" if nr == 0 else "Gegnerin%d" % (nr + 1)
+		g.art = art
+		g.netz = true
+		g.set("netz_peer", p)
+		g.sync = sync
+		add_child(g)
+		var sp: Array = KARTEN.k().startpunkte
+		g.start(sp[(ids.find(p)) % sp.size()])
+		gegnerinnen[p] = g
+		nr += 1
+	gegnerin = gegnerinnen[ids[0] if ids[0] != ich else ids[1]] if gegnerinnen.size() > 0 else null
 	hud.gegner = gegnerin
+	hud.gegnerinnen = gegnerinnen.values()
 	var n := get_node_or_null("/root/Netz")
-	hud.gegner_name = String(n.get("gegner_name")) if n and n.get("gegner_name") else ""
+	var nm := {}
+	for p in ids:
+		nm[p] = String(namen.get(p, "")) if namen is Dictionary else ""
+	if n and n.get("gegner_name") and gegnerinnen.size() == 1 and String(nm.get(gegnerinnen.keys()[0], "")) == "":
+		nm[gegnerinnen.keys()[0]] = String(n.get("gegner_name"))
+	hud.gegner_name = String(nm.get(gegnerinnen.keys()[0], "")) if gegnerinnen.size() > 0 else ""
 	if menue.zustand != menue.SPIEL:
 		menue.weiter()
 	TON.musik("musik_kampf")
@@ -445,7 +491,27 @@ func duell_beginnen(meine: String, gegner: String, karte_name := "") -> void:
 	s.steuerbar = false # bis der Host die erste Runde startet
 	s.kamera_pitch = -0.15
 	s.kamera.make_current()
-	sync.beginnen(gegnerin)
+	sync.beginnen(gegnerinnen, arten, nm)
+
+## Eine Mitspielerin hat das Spiel verlassen (Netz-Autoload bzw. sync.gd): ihre Figur weg, weiter mit den anderen
+func spieler_weg(id: int) -> void:
+	if not online or not gegnerinnen.has(id):
+		return
+	var g: Node = gegnerinnen[id]
+	gegnerinnen.erase(id)
+	if zuschau_ziel == g:
+		zuschau_ziel = null
+	if gegnerin == g:
+		gegnerin = null
+	if is_instance_valid(g) and g.get_parent() == self:
+		remove_child(g)
+		g.queue_free()
+	sync.spieler_weg(id) # kann das Spiel beenden (keine andere mehr da)
+	if not online:
+		return
+	gegnerin = sync.gegnerin if is_instance_valid(sync.gegnerin) else (gegnerinnen.values()[0] if not gegnerinnen.is_empty() else null)
+	hud.gegner = gegnerin
+	hud.gegnerinnen = gegnerinnen.values()
 
 ## Verbindung weg (Netz-Autoload oder sync.gd): zurueck ins Hauptmenue mit Meldung
 func duell_abbrechen(grund: String) -> void:
@@ -472,6 +538,7 @@ func _duell_meldung(titel: String, text: String) -> void:
 ## Neue Runde (sync.gd): beide an ihre Startpunkte, sie schauen sich an. Leben voll, Ladungen zurueck, Orbs und Adler neu.
 func runde_aufbauen(mein: Vector3, ihr: Vector3) -> void:
 	var s: CharacterBody3D = $Spielerin
+	zuschauen_aus()
 	var a := _boden_bei(mein)
 	var d := _boden_bei(ihr) - a
 	s.startpunkt = a
@@ -480,6 +547,8 @@ func runde_aufbauen(mein: Vector3, ihr: Vector3) -> void:
 	s.kamera_yaw = atan2(-d.x, -d.z)
 	s.kamera_pitch = -0.15
 	s.steuerbar = menue.zustand == menue.SPIEL
+	if not get_node("Finisher").get("laeuft"):
+		s.kamera.make_current()
 	hud.puls = 0.0
 	if sync.host:
 		orbs.zuruecksetzen()
@@ -493,11 +562,18 @@ func _boden_bei(p: Vector3) -> Vector3:
 
 func _duell_aufraeumen() -> void:
 	online = false
+	zuschauen_aus()
 	sync.beenden()
-	if is_instance_valid(gegnerin):
+	for g in gegnerinnen.values():
+		if is_instance_valid(g):
+			remove_child(g)
+			g.queue_free()
+	gegnerinnen.clear()
+	if is_instance_valid(gegnerin) and gegnerin.get_parent() == self:
 		remove_child(gegnerin)
 		gegnerin.queue_free()
 	gegnerin = null
+	hud.gegnerinnen = []
 	$Spielerin.sync = null
 	orbs.sync = null
 	adler.sync = null
@@ -513,7 +589,92 @@ func _netz_trennen() -> void:
 	elif multiplayer.has_multiplayer_peer() and not multiplayer.multiplayer_peer is OfflineMultiplayerPeer:
 		multiplayer.multiplayer_peer.close()
 
+# ---------------------------------------------------------------- Zuschauen (online, eigene Figur besiegt)
+func zuschauen_an() -> void:
+	if zuschau_kamera == null:
+		zuschau_kamera = Camera3D.new()
+		zuschau_kamera.name = "Zuschaukamera"
+		zuschau_kamera.fov = 60
+		zuschau_kamera.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+		add_child(zuschau_kamera)
+	zuschauen = true
+	zuschau_ziel = null
+	_zuschau_naechste(1)
+	if zuschau_ziel == null:
+		zuschauen = false
+		return
+	zuschau_kamera.global_position = _zuschau_soll()
+	zuschau_kamera.look_at(zuschau_ziel.global_position + Vector3.UP * 1.2)
+	zuschau_kamera.make_current()
+
+func zuschauen_aus() -> void:
+	if zuschauen and is_instance_valid(zuschau_kamera) and zuschau_kamera.current and has_node("Spielerin"):
+		$Spielerin.kamera.make_current()
+	zuschauen = false
+	zuschau_ziel = null
+	if hud:
+		hud.zuschauen_text = ""
+
+## Naechste (r = 1) bzw. vorige lebende Kaempferin
+func _zuschau_naechste(r: int) -> void:
+	var l: Array = []
+	var ids: Array = gegnerinnen.keys()
+	ids.sort()
+	for p in ids:
+		var g: Node = gegnerinnen[p]
+		if is_instance_valid(g) and g.lebt():
+			l.append(g)
+	if l.is_empty():
+		return
+	var i := l.find(zuschau_ziel)
+	zuschau_ziel = l[(i + r + l.size()) % l.size()] if i >= 0 else l[0]
+	_zuschau_wechsel = 0.0
+	var p: int = sync.peer_von(zuschau_ziel)
+	hud.zuschauen_text = "Du schaust zu: %s (%s)   –   Linksklick: nächste" % [sync.name_von(p), SPIELERIN.FIGUREN[zuschau_ziel.art].name]
+
+## Kamerapunkt hinter und ueber dem Ziel, nicht durch Waende
+func _zuschau_soll() -> Vector3:
+	var g: Node3D = zuschau_ziel
+	var vor: Vector3 = g.modell.global_basis.z
+	vor.y = 0.0
+	vor = vor.normalized() if vor.length() > 0.01 else Vector3.FORWARD
+	var kopf := g.global_position + Vector3.UP * 1.5
+	var soll := kopf - vor * 3.6 + Vector3.UP * 0.7
+	var h := get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(kopf, soll, 1))
+	if not h.is_empty():
+		soll = h.position + (kopf - soll).normalized() * 0.3
+	return soll
+
+func _zuschau_takt(delta: float) -> void:
+	if not zuschauen:
+		return
+	if not online or not sync.runde_laeuft or ($Spielerin.lebt()):
+		zuschauen_aus()
+		return
+	if not is_instance_valid(zuschau_ziel) or not zuschau_ziel.lebt():
+		_zuschau_wechsel += delta
+		if _zuschau_wechsel > 1.6 or not is_instance_valid(zuschau_ziel):
+			var alt := zuschau_ziel
+			_zuschau_naechste(1)
+			if zuschau_ziel == alt or zuschau_ziel == null:
+				return
+	if not is_instance_valid(zuschau_ziel):
+		return
+	if not get_node("Finisher").get("laeuft") and not zuschau_kamera.current:
+		zuschau_kamera.make_current()
+	var k := 1.0 - exp(-delta * 5.0)
+	zuschau_kamera.global_position = zuschau_kamera.global_position.lerp(_zuschau_soll(), k)
+	var ziel: Vector3 = zuschau_ziel.get_global_transform_interpolated().origin + Vector3.UP * 1.2
+	var b := zuschau_kamera.global_transform.looking_at(ziel, Vector3.UP).basis
+	zuschau_kamera.global_basis = zuschau_kamera.global_basis.slerp(b.orthonormalized(), minf(1.0, k * 1.5)).orthonormalized()
+
+func _unhandled_input(ev: InputEvent) -> void:
+	if zuschauen and ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT and menue.zustand == menue.SPIEL:
+		_zuschau_naechste(1)
+		get_viewport().set_input_as_handled()
+
 func _process(_delta: float) -> void:
+	_zuschau_takt(_delta)
 	if _karte_laedt != "":
 		var pfad: String = KARTEN.daten()[_karte_laedt].modell
 		var st := ResourceLoader.load_threaded_get_status(pfad)

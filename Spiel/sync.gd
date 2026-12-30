@@ -1,15 +1,20 @@
 extends Node
-## Online-Duell: Abgleich zwischen den beiden Spielerinnen (liegt immer als "Sync" unter Main, aktiv nur im Duell).
+## Online-Spiel mit 2 bis 4 Spielerinnen: Abgleich (liegt immer als "Sync" unter Main, aktiv nur im Spiel).
 ## Jede ist fuer ihre eigene Figur zustaendig und schickt ihren Zustand 60 mal pro Sekunde (unzuverlaessig; der
 ## Zeitstempel dient als Laufnummer, alte und doppelte Pakete werden verworfen, vertauschte einsortiert).
-## Die Figur der anderen (Netz-Gegnerin, spielerin.gd mit netz = true) wird mit kleinem Puffer weich interpoliert.
+## Die Figuren der anderen (Netz-Kopien, spielerin.gd mit netz = true, netz_peer = ihre Peer-ID) werden je mit
+## eigenem kleinem Puffer weich interpoliert (Kanal).
 ## Aktionen (Hieb, E, Q, X, Treffer, Tod ...) kommen zusaetzlich als zuverlaessige Ereignisse mit Zeitstempel und
-## werden zum passenden Zeitpunkt der Interpolation nachgespielt.
-## Treffer: Die Angreiferin prueft gegen die Gegnerkopie und schickt den Treffer an das Opfer. Dessen echte Figur
-## entscheidet (Block, Schutz) und antwortet, damit die X-Ladung stimmt.
-## Der Host (Peer 1) entscheidet Gemeinsames: Orbs, Adler, Runden (Best of 5: wer zuerst 3 gewinnt).
-## Finisher (finisher.gd): Das Opfer meldet "tod" mit finisher = true, beide Seiten spielen die Szene; der Host
-## zeigt Rundenmeldung und naechste Runde erst FINISHER_DAUER spaeter.
+## werden zum passenden Zeitpunkt der Interpolation an der Kopie nachgespielt.
+## Verbindungen gibt es nur zwischen Host und Gaesten. Alles laeuft ueber den Host: ein Gast schickt an den Host,
+## der fuehrt es selbst aus und/oder leitet es mit der Absender-ID weiter (_an, _an_alle). So geht es mit Steam und ENet gleich.
+## Treffer: Die Angreiferin prueft gegen die Kopie und schickt den Treffer an das Opfer. Dessen echte Figur
+## entscheidet (Block, Schutz) und antwortet, damit die X-Ladung stimmt. Das Opfer merkt sich, wer zuletzt traf (Kill).
+## Der Host (Peer 1) entscheidet Gemeinsames: Orbs, Adler, Runden. Jede gegen jede: Wer stirbt, schaut zu (main.gd),
+## die Runde endet, wenn hoechstens eine noch lebt. Wer zuerst SIEGE Runden gewinnt, beendet das Spiel; danach
+## Rangliste nach Kills (dann Rundensiege).
+## Finisher (finisher.gd): Das Opfer meldet "tod" mit finisher = true; der Host zeigt Rundenmeldung und naechste
+## Runde erst FINISHER_DAUER spaeter.
 
 const SIEGE := 3 # so viele Runden muss man gewinnen
 const PAUSE := 3.5 # Sekunden zwischen Rundenende und naechster Runde
@@ -23,30 +28,47 @@ enum {Z_T, Z_X, Z_Y, Z_Z, Z_VX, Z_VY, Z_VZ, Z_DREH, Z_NEIG, Z_HUB, Z_FLAGS, Z_LA
 	Z_SPANN, Z_ZIEL_X, Z_ZIEL_Y, Z_ZIEL_Z, Z_ANZAHL}
 enum {F_BODEN = 1, F_FLIEGT = 2, F_BLOCKT = 4, F_STURZ = 8, F_HAND = 16, F_AB = 32, F_SPANNT = 64, F_ZIELT = 128}
 
+const SPIELERIN := preload("res://spielerin.gd")
+const KILL_FENSTER := 15000.0 # ms: so lange nach dem letzten Treffer zaehlt ein Tod (Brand, Sturz) als Kill der Angreiferin
+
+class Kanal:
+	var puffer: Array = [] # empfangene Zustaende, nach Zeit geordnet
+	var ereignisse: Array = [] # [zeit, name, werte], warten auf ihren Zeitpunkt
+	var versatz := 0.0 # eigene Uhr minus Uhr der anderen (ms), aus der kuerzesten Laufzeit geschaetzt
+	var versatz_da := false
+	var zittern := 4.0
+	var verzoegerung := 70.0 # Interpolationspuffer (ms), passt sich dem Zittern an
+	var rt := 0.0 # Darstellungszeitpunkt (Uhr der anderen, ms)
+	var rt_da := false
+
 var aktiv := false
 var main: Node3D
-var gegnerin: CharacterBody3D = null # Netz-Gegnerin (Kopie der anderen)
-var gegner_id := 0
+var figuren := {} # Peer-ID -> Netz-Kopie
+var kanaele := {} # Peer-ID -> Kanal
+var namen := {} # Peer-ID -> Name (auch die eigene)
+var arten := {} # Peer-ID -> Figur (auch die eigene)
+var spieler: Array = [] # alle Peer-IDs dieses Spiels (aufsteigend, auch die eigene); Reihenfolge = Startpunkte
+var ich := 1
 var host := false
+var gegnerin: CharacterBody3D = null # erste Netz-Kopie (fuer Zwei-Spielerinnen-Anzeigen)
+var gegner_id := 0 # ihre Peer-ID
 var runde := 0
-var punkte := [0, 0] # [Host, Gast]
+var siege := {} # Peer-ID -> gewonnene Runden
+var kills := {} # Peer-ID -> besiegte Gegnerinnen
+var tode := {} # Peer-ID -> wie oft besiegt
+var lebend := {} # Host: wer in dieser Runde noch lebt
 var runde_laeuft := false
-var gast_bereit := false
-var vorbei := false # Duell entschieden
-var _lauf := 0 # zaehlt die Duelle: alte Wartezeiten (Rundenpause) gelten nach einem neuen Start nicht mehr
+var bereit := {} # Host: wer sein Spiel aufgebaut hat
+var vorbei := false # Spiel entschieden
+var _lauf := 0 # zaehlt die Spiele: alte Wartezeiten (Rundenpause) gelten nach einem neuen Start nicht mehr
 
 var _start_us := 0
 var _takt := 0
-var _puffer: Array = [] # empfangene Zustaende, nach Zeit geordnet
-var _ereignisse: Array = [] # [zeit, name, werte] der anderen, warten auf ihren Zeitpunkt
-var _versatz := 0.0 # eigene Uhr minus Uhr der anderen (ms), aus der kuerzesten Laufzeit geschaetzt
-var _versatz_da := false
-var _zittern := 4.0 # wie sehr die Laufzeit schwankt (ms, geglaettet)
-var verzoegerung := 70.0 # Interpolationspuffer (ms), passt sich dem Zittern an
-var _rt := 0.0 # Darstellungszeitpunkt (Uhr der anderen, ms): laeuft je Physik-Takt gleichmaessig weiter
-var _rt_da := false
+var verzoegerung := 70.0 # nur Anzeige: groesster Puffer der Kanaele
 var _treffer_nr := 0
-var ping := -1 # selbst gemessen (falls es keinen Netz-Autoload gibt)
+var _angreifer := 0 # wer die eigene Figur zuletzt getroffen hat (Peer-ID)
+var _angreifer_t := -1.0e9
+var ping := -1 # selbst gemessen (zum Host), falls es keinen Netz-Autoload gibt
 var _ping_ab := 0.0
 
 func _ready() -> void:
@@ -65,56 +87,216 @@ func _uhr() -> float:
 func _spielerin() -> Node:
 	return main.get_node_or_null("Spielerin")
 
+## Figur zu einer Peer-ID: die eigene oder ihre Netz-Kopie
+func figur_von(peer: int) -> Node:
+	if peer == ich:
+		return _spielerin()
+	var f = figuren.get(peer)
+	return f if is_instance_valid(f) else null
+
+## Peer-ID zu einer Figur (0 = keine Online-Figur)
+func peer_von(f: Node) -> int:
+	if f == null:
+		return 0
+	if f == _spielerin():
+		return ich
+	var p = f.get("netz_peer")
+	return int(p) if p != null else 0
+
+func anzahl() -> int:
+	return spieler.size()
+
+func name_von(peer: int) -> String:
+	var n := String(namen.get(peer, ""))
+	return n if n != "" else ("Spielerin %d" % (spieler.find(peer) + 1))
+
 # ---------------------------------------------------------------- Beginn und Ende
-func beginnen(g: CharacterBody3D) -> void:
-	gegnerin = g
+## figs: Peer-ID -> Netz-Kopie. arten_/namen_: Peer-ID -> Figur bzw. Name (alle, auch die eigene)
+func beginnen(figs: Dictionary, arten_ := {}, namen_ := {}) -> void:
+	figuren = figs.duplicate()
 	aktiv = true
 	vorbei = false
 	_lauf += 1
 	_start_us = Time.get_ticks_usec()
-	_puffer.clear()
-	_ereignisse.clear()
-	_versatz_da = false
-	_rt_da = false
+	ich = multiplayer.get_unique_id()
+	host = multiplayer.is_server()
+	kanaele.clear()
+	for p in figuren:
+		kanaele[p] = Kanal.new()
+	spieler = figuren.keys()
+	spieler.append(ich)
+	spieler.sort()
+	arten = arten_.duplicate()
+	namen = namen_.duplicate()
+	gegner_id = 0
+	gegnerin = null
+	for p in spieler:
+		if p != ich:
+			gegner_id = p
+			gegnerin = figuren[p]
+			break
 	verzoegerung = 70.0
 	runde = 0
-	punkte = [0, 0]
+	siege.clear()
+	kills.clear()
+	tode.clear()
+	for p in spieler:
+		siege[p] = 0
+		kills[p] = 0
+		tode[p] = 0
+	lebend.clear()
 	runde_laeuft = false
-	host = multiplayer.is_server()
-	var n := _netz()
-	var peers := multiplayer.get_peers()
-	gegner_id = n.gegner_id if n and n.gegner_id != 0 else (peers[0] if not peers.is_empty() else 0)
+	_angreifer = 0
 	if host:
-		if gast_bereit:
-			_runde_starten(1)
+		bereit[ich] = true
+		_alle_bereit_pruefen()
 	elif _verbunden():
-		_bereit.rpc_id(1)
+		_an(1, "bereit", [])
 
 func beenden() -> void:
 	aktiv = false
 	runde_laeuft = false
-	gast_bereit = false
+	bereit.clear()
+	figuren.clear()
+	kanaele.clear()
 	gegnerin = null
-	_puffer.clear()
-	_ereignisse.clear()
 
 func _peer_weg(id: int) -> void:
-	if not aktiv or (id != gegner_id and gegner_id != 0):
+	if not aktiv:
 		return
 	# Gibt es den Netz-Autoload, meldet der die Trennung selbst an Main
-	if _netz() == null:
-		main.duell_abbrechen("Die Verbindung zur Gegnerin ist abgebrochen.")
+	if _netz() != null:
+		return
+	if id == 1 and not host:
+		main.duell_abbrechen("Die Verbindung zum Gastgeber ist abgebrochen.")
+	elif spieler.has(id) and main.has_method("spieler_weg"):
+		main.spieler_weg(id)
 
-## Nur senden, solange die Gegnerin wirklich verbunden ist (nach einer Trennung nie an eine alte Peer-ID)
+## Eine Mitspielerin hat das Spiel verlassen (main.gd spieler_weg): ihre Figur ist weg, das Spiel geht weiter
+func spieler_weg(id: int) -> void:
+	if not aktiv or id == ich:
+		return
+	figuren.erase(id)
+	kanaele.erase(id)
+	var war_lebend: bool = lebend.get(id, false)
+	lebend.erase(id)
+	bereit.erase(id)
+	if gegner_id == id:
+		gegner_id = 0
+		gegnerin = null
+		for p in spieler:
+			if p != ich and p != id and figuren.has(p):
+				gegner_id = p
+				gegnerin = figuren[p]
+				break
+	if main.hud.has_method("kill_melden"):
+		main.hud.kill_melden("%s hat das Spiel verlassen" % name_von(id))
+	if not host:
+		return
+	_an_alle("spieler_weg", [id]) # die Gaeste haben keine Verbindung zu ihr: der Host sagt es ihnen
+	if figuren.is_empty():
+		# allein uebrig: das Spiel ist entschieden
+		if not vorbei:
+			vorbei = true
+			runde_laeuft = false
+			_an_alle("duell_vorbei", [siege, kills, tode, true])
+			_n_duell_vorbei(ich, siege, kills, tode, true)
+		return
+	if runde == 0:
+		_alle_bereit_pruefen()
+	elif runde_laeuft and war_lebend:
+		_lebende_pruefen(false)
+
+func _n_spieler_weg(von: int, id: int) -> void:
+	if aktiv and von == 1 and not host and main.has_method("spieler_weg"):
+		main.spieler_weg(id)
+
+## Nur senden, solange eine Verbindung besteht
 func _verbunden() -> bool:
 	if not aktiv or not multiplayer.has_multiplayer_peer():
 		return false
 	if multiplayer.multiplayer_peer.get_connection_status() != MultiplayerPeer.CONNECTION_CONNECTED:
 		return false
-	var n := _netz()
-	if n:
-		gegner_id = n.gegner_id
-	return gegner_id != 0 and multiplayer.get_peers().has(gegner_id)
+	return not multiplayer.get_peers().is_empty()
+
+func _peer_offen(p: int) -> bool:
+	return multiplayer.get_peers().has(p)
+
+# ---------------------------------------------------------------- Weiterleiten ueber den Host
+## Nachricht m (Handler _n_<m>(von, ...)) an alle anderen
+func _an_alle(m: String, args: Array, zuverl := true) -> void:
+	if not _verbunden():
+		return
+	if host:
+		for p in spieler:
+			if p != ich and _peer_offen(p):
+				_sende(p, ich, m, args, zuverl)
+	else:
+		_hoch(0, m, args, zuverl)
+
+## Nachricht m an eine bestimmte Spielerin (an sich selbst: gleich ausfuehren)
+func _an(p: int, m: String, args: Array, zuverl := true) -> void:
+	if p == ich:
+		_ausfuehren(ich, m, args)
+		return
+	if not multiplayer.has_multiplayer_peer() or multiplayer.get_peers().is_empty():
+		return
+	if host:
+		if _peer_offen(p):
+			_sende(p, ich, m, args, zuverl)
+	else:
+		_hoch(p, m, args, zuverl)
+
+func _sende(p: int, von: int, m: String, args: Array, zuverl: bool) -> void:
+	if zuverl:
+		_von_z.rpc_id(p, von, m, args)
+	else:
+		_von_u.rpc_id(p, von, m, args)
+
+func _hoch(ziel: int, m: String, args: Array, zuverl: bool) -> void:
+	if zuverl:
+		_hoch_z.rpc_id(1, ziel, m, args)
+	else:
+		_hoch_u.rpc_id(1, ziel, m, args)
+
+@rpc("any_peer", "call_remote", "reliable")
+func _hoch_z(ziel: int, m: String, args: Array) -> void:
+	_weiterleiten(ziel, m, args, true)
+
+@rpc("any_peer", "call_remote", "unreliable")
+func _hoch_u(ziel: int, m: String, args: Array) -> void:
+	_weiterleiten(ziel, m, args, false)
+
+## Host: Nachricht eines Gasts ausfuehren (ziel 0 oder Host) und/oder weiterleiten
+func _weiterleiten(ziel: int, m: String, args: Array, zuverl: bool) -> void:
+	if not multiplayer.is_server():
+		return
+	var von := multiplayer.get_remote_sender_id()
+	if ziel == 0:
+		for p in spieler:
+			if p != ich and p != von and _peer_offen(p):
+				_sende(p, von, m, args, zuverl)
+		_ausfuehren(von, m, args)
+	elif ziel == multiplayer.get_unique_id():
+		_ausfuehren(von, m, args)
+	elif _peer_offen(ziel):
+		_sende(ziel, von, m, args, zuverl)
+
+@rpc("authority", "call_remote", "reliable")
+func _von_z(von: int, m: String, args: Array) -> void:
+	_ausfuehren(von, m, args)
+
+@rpc("authority", "call_remote", "unreliable")
+func _von_u(von: int, m: String, args: Array) -> void:
+	_ausfuehren(von, m, args)
+
+func _ausfuehren(von: int, m: String, args: Array) -> void:
+	var f := "_n_" + m
+	if not has_method(f):
+		return
+	var a: Array = [von]
+	a.append_array(args)
+	callv(f, a)
 
 # ---------------------------------------------------------------- Laufend
 func _physics_process(_delta: float) -> void:
@@ -124,21 +306,21 @@ func _physics_process(_delta: float) -> void:
 	if _takt % SENDE_TAKT == 0:
 		var s := _spielerin()
 		if s:
-			_zustand.rpc_id(gegner_id, _packen(s))
+			_an_alle("zustand", [_packen(s)], false)
 
 func _process(delta: float) -> void:
 	if not aktiv:
 		return
-	# Im Online-Duell bleibt die Welt nie stehen: das Menue liegt hoechstens darueber
+	# Online bleibt die Welt nie stehen: das Menue liegt hoechstens darueber
 	if get_tree().paused:
 		get_tree().paused = false
 	var s := _spielerin()
 	if s and runde_laeuft:
 		s.steuerbar = main.menue.zustand == main.menue.SPIEL
 	_ping_ab -= delta
-	if _ping_ab <= 0.0 and _verbunden():
+	if _ping_ab <= 0.0 and _verbunden() and not host:
 		_ping_ab = 1.0
-		_ping.rpc_id(gegner_id, _uhr())
+		_ping.rpc_id(1, _uhr())
 	var n := _netz()
 	main.hud.ping = n.ping_ms if n and n.ping_ms > 0 else ping
 
@@ -200,65 +382,79 @@ func _packen(s: Node) -> PackedFloat32Array:
 	z[Z_X_LADUNG] = s.x_ladung
 	return z
 
-@rpc("any_peer", "call_remote", "unreliable")
-func _zustand(z: PackedFloat32Array) -> void:
-	if not aktiv or z.size() != Z_ANZAHL or multiplayer.get_remote_sender_id() != gegner_id:
+func _n_zustand(von: int, z: PackedFloat32Array) -> void:
+	if not aktiv or z.size() != Z_ANZAHL:
+		return
+	var k: Kanal = kanaele.get(von)
+	if k == null:
 		return
 	var probe: float = _uhr() - z[Z_T]
 	# Kuerzeste Laufzeit sofort uebernehmen, laengere nur ganz langsam (Uhren driften, Wege aendern sich)
-	if not _versatz_da:
-		_versatz = probe
-		_versatz_da = true
-	elif probe < _versatz:
-		_versatz = probe
+	if not k.versatz_da:
+		k.versatz = probe
+		k.versatz_da = true
+	elif probe < k.versatz:
+		k.versatz = probe
 	else:
-		_versatz += (probe - _versatz) * 0.002
-	_zittern = lerpf(_zittern, probe - _versatz, 0.05)
-	verzoegerung = lerpf(verzoegerung, clampf(28.0 + _zittern * 2.5, 55.0, 160.0), 0.02)
+		k.versatz += (probe - k.versatz) * 0.002
+	k.zittern = lerpf(k.zittern, probe - k.versatz, 0.05)
+	k.verzoegerung = lerpf(k.verzoegerung, clampf(28.0 + k.zittern * 2.5, 55.0, 160.0), 0.02)
+	verzoegerung = k.verzoegerung
 	# Nach Zeit einsortieren: vertauschte Pakete an ihren Platz, zu alte und doppelte weg
-	var i := _puffer.size()
-	while i > 0 and _puffer[i - 1][Z_T] > z[Z_T]:
+	var pu: Array = k.puffer
+	var i := pu.size()
+	while i > 0 and pu[i - 1][Z_T] > z[Z_T]:
 		i -= 1
-	if i == 0 and not _puffer.is_empty():
+	if i == 0 and not pu.is_empty():
 		return
-	if i > 0 and _puffer[i - 1][Z_T] == z[Z_T]:
+	if i > 0 and pu[i - 1][Z_T] == z[Z_T]:
 		return
-	_puffer.insert(i, z)
-	if _puffer.size() > 90:
-		_puffer = _puffer.slice(_puffer.size() - 60)
+	pu.insert(i, z)
+	if pu.size() > 90:
+		k.puffer = pu.slice(pu.size() - 60)
 
-## Zustand der Gegnerin zum aktuellen Darstellungszeitpunkt (jetzt minus Puffer), weich interpoliert.
+## Zustand der Kopie f zum aktuellen Darstellungszeitpunkt (jetzt minus Puffer), weich interpoliert.
 ## Faellige Ereignisse werden vorher an der Kopie ausgeloest. Leer, solange noch nichts angekommen ist.
-func abtasten() -> Dictionary:
-	if not aktiv or _puffer.is_empty():
+func abtasten(f: Node = null) -> Dictionary:
+	if not aktiv:
+		return {}
+	if f == null:
+		f = gegnerin
+	var kp := peer_von(f)
+	var k: Kanal = kanaele.get(kp)
+	if k == null or k.puffer.is_empty():
 		return {}
 	# Je Physik-Takt genau einen Takt weiter und nur sanft zur Echtzeit hingezogen: bei niedriger Bildrate
 	# laufen mehrere Takte in einem Bild, sie sollen trotzdem gleichmaessig weiterkommen
-	var soll := _uhr() - _versatz - verzoegerung
+	var soll := _uhr() - k.versatz - k.verzoegerung
 	var schritt := 1000.0 / Engine.physics_ticks_per_second
-	if not _rt_da or absf(_rt + schritt - soll) > 150.0:
-		_rt = soll
-		_rt_da = true
+	if not k.rt_da or absf(k.rt + schritt - soll) > 150.0:
+		k.rt = soll
+		k.rt_da = true
 	else:
-		_rt = lerpf(_rt + schritt, soll, 0.06)
-	var rt := _rt
-	while not _ereignisse.is_empty() and _ereignisse[0][0] <= rt:
-		var e: Array = _ereignisse.pop_front()
-		if is_instance_valid(gegnerin):
-			gegnerin.netz_ereignis(e[1], e[2])
-	var i := _puffer.size() - 1
-	while i > 0 and _puffer[i][Z_T] > rt:
+		k.rt = lerpf(k.rt + schritt, soll, 0.06)
+	var rt := k.rt
+	while not k.ereignisse.is_empty() and k.ereignisse[0][0] <= rt:
+		var e: Array = k.ereignisse.pop_front()
+		if is_instance_valid(f):
+			f.netz_ereignis(e[1], e[2])
+	var pu: Array = k.puffer
+	var i := pu.size() - 1
+	while i > 0 and pu[i][Z_T] > rt:
 		i -= 1
-	var a: PackedFloat32Array = _puffer[i]
-	var b: PackedFloat32Array = _puffer[i + 1] if i + 1 < _puffer.size() else a
-	var k := 0.0
+	var a: PackedFloat32Array = pu[i]
+	var b: PackedFloat32Array = pu[i + 1] if i + 1 < pu.size() else a
+	var kk := 0.0
 	var extra := 0.0 # Sekunden ueber den letzten Zustand hinaus (Luecke: kurz weiterrechnen)
 	if a != b:
-		k = clampf((rt - a[Z_T]) / maxf(b[Z_T] - a[Z_T], 0.001), 0.0, 1.0)
+		kk = clampf((rt - a[Z_T]) / maxf(b[Z_T] - a[Z_T], 0.001), 0.0, 1.0)
 	elif rt > a[Z_T]:
 		extra = minf(rt - a[Z_T], 150.0) / 1000.0
 	if i > 3:
-		_puffer = _puffer.slice(i - 2)
+		k.puffer = pu.slice(i - 2)
+	return _mischen(a, b, kk, rt, extra)
+
+func _mischen(a: PackedFloat32Array, b: PackedFloat32Array, k: float, rt: float, extra: float) -> Dictionary:
 	var pa := Vector3(a[Z_X], a[Z_Y], a[Z_Z])
 	var pb := Vector3(b[Z_X], b[Z_Y], b[Z_Z])
 	var va := Vector3(a[Z_VX], a[Z_VY], a[Z_VZ])
@@ -330,161 +526,225 @@ func _rest(a: PackedFloat32Array, b: PackedFloat32Array, i: int, k: float) -> fl
 # ---------------------------------------------------------------- Ereignisse
 ## Eigene Figur meldet eine Aktion (spielerin.gd _melde)
 func melden(n: String, werte: Array) -> void:
-	if _verbunden():
-		_ereignis.rpc_id(gegner_id, _uhr(), n, werte)
+	_an_alle("ereignis", [_uhr(), n, werte])
 
-@rpc("any_peer", "call_remote", "reliable")
-func _ereignis(t: float, n: String, werte: Array) -> void:
+func _n_ereignis(von: int, t: float, n: String, werte: Array) -> void:
 	if not aktiv:
 		return
-	# Vor dem ersten Zustand gibt es noch keine Uhr: sofort ausloesen
-	if not _versatz_da:
-		if is_instance_valid(gegnerin):
-			gegnerin.netz_ereignis(n, werte)
+	var k: Kanal = kanaele.get(von)
+	var f := figur_von(von)
+	if k == null or f == null:
 		return
-	_ereignisse.append([t, n, werte])
+	# Vor dem ersten Zustand gibt es noch keine Uhr: sofort ausloesen
+	if not k.versatz_da:
+		f.netz_ereignis(n, werte)
+		return
+	k.ereignisse.append([t, n, werte])
 
 # ---------------------------------------------------------------- Treffer
-## Die eigene Figur hat die Gegnerkopie getroffen: an die andere Seite schicken.
+## Die eigene Figur hat die Kopie ziel getroffen: an deren Spielerin schicken.
 ## art/punkt: Pfeile der Bogenschuetzinnen (spielerin.gd treffer), sonst leer
-func treffer_senden(aus: Vector3, schaden: int, schutzzeit: float, hieb: bool, art := "", punkt := Vector3.INF) -> void:
-	if not _verbunden() or not runde_laeuft:
+func treffer_senden(aus: Vector3, schaden: int, schutzzeit: float, hieb: bool, art := "", punkt := Vector3.INF, ziel: Node = null) -> void:
+	if not runde_laeuft:
+		return
+	var p := peer_von(ziel) if ziel else gegner_id
+	if p == 0 or p == ich:
 		return
 	_treffer_nr += 1
-	_treffer_an.rpc_id(gegner_id, _treffer_nr, aus, schaden, schutzzeit, hieb, art, punkt)
+	_an(p, "treffer_an", [_treffer_nr, aus, schaden, schutzzeit, hieb, art, punkt])
 
-@rpc("any_peer", "call_remote", "reliable")
-func _treffer_an(nr: int, aus: Vector3, schaden: int, schutzzeit: float, hieb: bool, art: String, punkt: Vector3) -> void:
+func _n_treffer_an(von: int, nr: int, aus: Vector3, schaden: int, schutzzeit: float, hieb: bool, art: String, punkt: Vector3) -> void:
 	var s := _spielerin()
 	var r := "nichts"
 	if aktiv and runde_laeuft and s:
+		angreifer_merken_peer(von) # vor dem Treffer: stirbt sie daran, zaehlt der Kill schon
 		r = s.treffer(aus, schaden, schutzzeit, hieb, art, punkt)
 	# Pfeile laden X mit ihrem Schaden (Schwerthiebe mit HIEB_SCHADEN), erst mit dieser Antwort
-	_treffer_antwort.rpc_id(multiplayer.get_remote_sender_id(), nr, r, hieb, schaden if art != "" else 0)
+	_an(von, "treffer_antwort", [nr, r, hieb, schaden if art != "" else 0])
 
-@rpc("any_peer", "call_remote", "reliable")
-func _treffer_antwort(_nr: int, r: String, hieb: bool, pfeil_schaden: int) -> void:
+func _n_treffer_antwort(von: int, _nr: int, r: String, hieb: bool, pfeil_schaden: int) -> void:
 	var s := _spielerin()
 	if not aktiv or r != "getroffen":
 		return
-	if is_instance_valid(gegnerin):
-		gegnerin.treffer_bestaetigt()
+	var f := figur_von(von)
+	if is_instance_valid(f) and f != s:
+		f.treffer_bestaetigt()
 	if s and hieb:
 		s._x_laden(s.HIEB_SCHADEN)
 	elif s and pfeil_schaden > 0 and s.get("bogen") != null:
 		s._x_laden(pfeil_schaden)
 
+## Wer die eigene Figur zuletzt angegriffen hat (fuer den Kill): Figur bzw. Peer-ID
+func angreifer_merken(f: Node) -> void:
+	angreifer_merken_peer(peer_von(f))
+
+func angreifer_merken_peer(p: int) -> void:
+	if p != 0 and p != ich:
+		_angreifer = p
+		_angreifer_t = _uhr()
+
 # ---------------------------------------------------------------- Orbs (Host entscheidet)
 func orb_neu(id: int, farbe: String, p: Vector3) -> void:
-	if _verbunden():
-		_orb_neu.rpc_id(gegner_id, id, farbe, p)
+	_an_alle("orb_neu", [id, farbe, p])
 
 func orb_weg(id: int) -> void:
-	if _verbunden():
-		_orb_weg.rpc_id(gegner_id, id)
+	_an_alle("orb_weg", [id])
 
 func orbs_leeren() -> void:
-	if _verbunden():
-		_orbs_leeren.rpc_id(gegner_id)
+	_an_alle("orbs_leeren", [])
 
 func orb_anfragen(id: int) -> void:
-	if _verbunden():
-		_orb_will.rpc_id(1, id)
+	_an(1, "orb_will", [id])
 
-@rpc("authority", "call_remote", "reliable")
-func _orb_neu(id: int, farbe: String, p: Vector3) -> void:
-	if aktiv:
+func _n_orb_neu(von: int, id: int, farbe: String, p: Vector3) -> void:
+	if aktiv and von == 1:
 		main.orbs.netz_neu(id, farbe, p)
 
-@rpc("authority", "call_remote", "reliable")
-func _orb_weg(id: int) -> void:
-	if aktiv:
+func _n_orb_weg(von: int, id: int) -> void:
+	if aktiv and von == 1:
 		main.orbs.netz_weg(id)
 
-@rpc("authority", "call_remote", "reliable")
-func _orbs_leeren() -> void:
-	if aktiv:
+func _n_orbs_leeren(von: int) -> void:
+	if aktiv and von == 1:
 		main.orbs.netz_leeren()
 
-@rpc("any_peer", "call_remote", "reliable")
-func _orb_will(id: int) -> void:
+func _n_orb_will(von: int, id: int) -> void:
 	if aktiv and host and runde_laeuft and main.orbs.netz_vergeben(id):
-		_orb_ok.rpc_id(multiplayer.get_remote_sender_id(), id)
+		_an(von, "orb_ok", [id])
+		for p in spieler: # bei den anderen verschwindet er einfach
+			if p != ich and p != von:
+				_an(p, "orb_weg", [id])
 
-@rpc("authority", "call_remote", "reliable")
-func _orb_ok(id: int) -> void:
-	if aktiv:
+func _n_orb_ok(von: int, id: int) -> void:
+	if aktiv and von == 1:
 		main.orbs.netz_bekommen(id)
 
 # ---------------------------------------------------------------- Adler (Host entscheidet Platz und Besitzerin)
 func adler_platz(p: Vector3, w: float) -> void:
-	if _verbunden():
-		_adler_platz.rpc_id(gegner_id, p, w)
+	_an_alle("adler_platz", [p, w])
 
-## Host meldet, wem der Adler jetzt gehoert (meiner = dem Host)
+## Host meldet, wem der Adler jetzt gehoert (meiner = dem Host selbst)
 func adler_besitzerin(meiner: bool) -> void:
-	if _verbunden():
-		_adler_besitz.rpc_id(gegner_id, not meiner)
+	if meiner:
+		_an_alle("adler_besitz", [ich])
 
 func adler_anfragen() -> void:
-	if _verbunden():
-		_adler_will.rpc_id(1)
+	_an(1, "adler_will", [])
 
+## Eigener Adler greift an: an alle, mit dem Ziel (dort fliegt er dieselbe Bahn)
 func adler_angriff(hinten: Vector3, seite: Vector3) -> void:
-	if _verbunden():
-		_adler_angriff.rpc_id(gegner_id, hinten, seite)
+	_an_alle("adler_angriff", [hinten, seite, peer_von(main.adler.ziel)])
 
 func adler_urteil(r: String) -> void:
-	if _verbunden():
-		_adler_urteil.rpc_id(gegner_id, r)
+	_an_alle("adler_urteil", [r])
 
-@rpc("authority", "call_remote", "reliable")
-func _adler_platz(p: Vector3, w: float) -> void:
-	if aktiv:
+func _n_adler_platz(von: int, p: Vector3, w: float) -> void:
+	if aktiv and von == 1:
 		main.adler.netz_platz(p, w)
 
-## meiner: der Adler gehoert jetzt der Empfaengerin selbst
-@rpc("authority", "call_remote", "reliable")
-func _adler_besitz(meiner: bool) -> void:
+func _n_adler_besitz(von: int, wer: int) -> void:
+	if aktiv and von == 1:
+		main.adler.netz_besitz(figur_von(wer))
+
+func _n_adler_will(von: int) -> void:
+	if not (aktiv and host and runde_laeuft):
+		return
+	var f := figur_von(von)
+	if f and main.adler.rekrutieren(f):
+		_an_alle("adler_besitz", [von])
+
+func _n_adler_angriff(_von: int, hinten: Vector3, seite: Vector3, ziel: int) -> void:
 	if aktiv:
-		main.adler.netz_besitz(_spielerin() if meiner else gegnerin)
+		main.adler.netz_angriff(hinten, seite, figur_von(ziel))
 
-@rpc("any_peer", "call_remote", "reliable")
-func _adler_will() -> void:
-	if aktiv and host and runde_laeuft and is_instance_valid(gegnerin) and main.adler.rekrutieren(gegnerin):
-		adler_besitzerin(false)
-
-@rpc("any_peer", "call_remote", "reliable")
-func _adler_angriff(hinten: Vector3, seite: Vector3) -> void:
-	if aktiv:
-		main.adler.netz_angriff(hinten, seite)
-
-@rpc("any_peer", "call_remote", "reliable")
-func _adler_urteil(r: String) -> void:
+func _n_adler_urteil(_von: int, r: String) -> void:
 	if aktiv:
 		main.adler.netz_urteil(r)
 
 # ---------------------------------------------------------------- Runden (Host entscheidet)
-@rpc("any_peer", "call_remote", "reliable")
-func _bereit() -> void:
-	gast_bereit = true
-	if aktiv and host and runde == 0:
-		_runde_starten(1)
+func _n_bereit(von: int) -> void:
+	bereit[von] = true
+	_alle_bereit_pruefen()
+
+func _alle_bereit_pruefen() -> void:
+	if not (aktiv and host and runde == 0):
+		return
+	for p in spieler:
+		if p != ich and not bereit.get(p, false):
+			return
+	_runde_starten(1)
+
+## Startpunkte fuer n Spielerinnen: die zwei festen der Karte, weitere seitlich in der Mitte dazwischen (freier Boden)
+func startpunkte(n: int) -> Array:
+	var sp: Array = KARTEN.k().startpunkte.duplicate()
+	if n <= sp.size():
+		return sp.slice(0, maxi(n, 2))
+	var a: Vector3 = sp[0]
+	var b: Vector3 = sp[1]
+	var mitte := (a + b) * 0.5
+	var quer := (b - a).cross(Vector3.UP)
+	quer = quer.normalized() if quer.length() > 0.01 else Vector3.RIGHT
+	var raum := main.get_world_3d().direct_space_state
+	var gefunden: Array = []
+	# Kandidaten: seitlich der Linie zwischen den beiden festen Punkten (Mitte, dann Viertel), nah zuerst bei ~9 m
+	for t in [0.5, 0.38, 0.62, 0.28, 0.72]:
+		var m: Vector3 = a.lerp(b, t)
+		for d in [9.0, 7.0, 11.0, 5.0, 13.0, 15.0, 4.0]:
+			for sg in [1.0, -1.0]:
+				var p: Vector3 = m + quer * d * sg
+				var alle: Array = sp + gefunden
+				if alle.any(func(q: Vector3) -> bool: return Vector2(q.x - p.x, q.z - p.z).length() < 8.0):
+					continue
+				var h := raum.intersect_ray(PhysicsRayQueryParameters3D.create(p + Vector3.UP * 6.0, p + Vector3.DOWN * 4.0, 1))
+				if h.is_empty() or h.normal.y < 0.8 or absf(h.position.y - m.y) > 1.5:
+					continue
+				# frei zur Linie hin (keine Wand direkt davor)
+				var oben: Vector3 = h.position + Vector3.UP * 1.0
+				var w := raum.intersect_ray(PhysicsRayQueryParameters3D.create(oben, m + Vector3.UP * 1.0, 1))
+				if not w.is_empty() and w.position.distance_to(oben) < 3.0:
+					continue
+				gefunden.append(Vector3(h.position.x, h.position.y, h.position.z))
+				if sp.size() + gefunden.size() >= n:
+					sp.append_array(gefunden)
+					return sp
+	while sp.size() + gefunden.size() < n: # Notfall: neben den festen Punkten
+		gefunden.append(sp[gefunden.size() % 2] + quer * 2.5 * (1.0 if gefunden.size() < 2 else -1.0))
+	sp.append_array(gefunden)
+	return sp
 
 func _runde_starten(nr: int) -> void:
-	_runde_neu.rpc(nr, punkte[0], punkte[1])
+	lebend.clear()
+	for p in spieler:
+		lebend[p] = true
+	var sp := startpunkte(spieler.size())
+	_an_alle("runde_neu", [nr, siege, kills, tode, spieler, sp])
+	_n_runde_neu(ich, nr, siege, kills, tode, spieler, sp)
 
-@rpc("authority", "call_local", "reliable")
-func _runde_neu(nr: int, ph: int, pg: int) -> void:
-	if not aktiv:
+func _n_runde_neu(von: int, nr: int, sg: Dictionary, kl: Dictionary, td: Dictionary, reihe: Array, sp: Array) -> void:
+	if not aktiv or von != 1:
 		return
 	runde = nr
-	punkte = [ph, pg]
+	siege = sg.duplicate()
+	kills = kl.duplicate()
+	tode = td.duplicate()
 	runde_laeuft = true
-	var sp: Array = KARTEN.k().startpunkte
-	main.runde_aufbauen(sp[0 if host else 1], sp[1 if host else 0])
-	var p := meine_punkte()
-	main.hud.melden("Runde %d" % nr, "Kampf!" if nr == 1 else "%d : %d" % p)
+	_angreifer = 0
+	var i := reihe.find(ich)
+	var mein: Vector3 = sp[i] if i >= 0 and i < sp.size() else sp[0]
+	# Blick: zur anderen (zwei) bzw. zur Mitte der anderen
+	var blick := Vector3.ZERO
+	var n := 0
+	for j in sp.size():
+		if j != i and j < reihe.size():
+			blick += sp[j]
+			n += 1
+	blick = blick / maxf(n, 1) if n > 0 else mein + Vector3.FORWARD
+	main.runde_aufbauen(mein, blick)
+	if spieler.size() <= 2:
+		var p := meine_punkte()
+		main.hud.melden("Runde %d" % nr, "Kampf!" if nr == 1 else "%d : %d" % p)
+	else:
+		main.hud.melden("Runde %d" % nr, "Jede gegen jede – Kampf!" if nr == 1 else "Du: %d Runden, %d Kills" % [siege.get(ich, 0), kills.get(ich, 0)])
 
 ## Eigene Figur ist besiegt (main.gd _verloren)
 func ich_tot() -> void:
@@ -492,17 +752,51 @@ func ich_tot() -> void:
 		return
 	var s := _spielerin()
 	var fin: bool = s != null and s.finisher_tod # Finisher laeuft: der Host wartet laenger
-	if host:
-		_runde_ende(false, fin)
-	elif _verbunden():
-		_tot.rpc_id(1, fin)
+	var taeter := _angreifer if _uhr() - _angreifer_t < KILL_FENSTER else 0
+	_an(1, "tot", [fin, taeter])
 
-@rpc("any_peer", "call_remote", "reliable")
-func _tot(fin: bool) -> void:
-	if aktiv and host:
-		_runde_ende(true, fin)
+func _n_tot(von: int, fin: bool, taeter: int) -> void:
+	if not (aktiv and host and runde_laeuft) or not lebend.get(von, false):
+		return
+	lebend[von] = false
+	tode[von] = int(tode.get(von, 0)) + 1
+	if taeter != 0 and taeter != von and spieler.has(taeter):
+		kills[taeter] = int(kills.get(taeter, 0)) + 1
+	else:
+		taeter = 0
+	_an_alle("kill", [von, taeter, kills, tode])
+	_n_kill(ich, von, taeter, kills, tode)
+	_lebende_pruefen(fin)
 
-func _runde_ende(host_siegt: bool, fin := false) -> void:
+## Host: hoechstens eine lebt noch? Dann ist die Runde vorbei
+func _lebende_pruefen(fin: bool) -> void:
+	var uebrig: Array = []
+	for p in lebend:
+		if lebend[p]:
+			uebrig.append(p)
+	if uebrig.size() <= 1:
+		_runde_ende(uebrig[0] if uebrig.size() == 1 else 0, fin)
+
+## Meldung, wer wen besiegt hat (alle), dazu der neue Stand der Kills
+func _n_kill(von: int, opfer: int, taeter: int, kl: Dictionary, td: Dictionary) -> void:
+	if not aktiv or von != 1:
+		return
+	kills = kl.duplicate()
+	tode = td.duplicate()
+	if not main.hud.has_method("kill_melden"):
+		return
+	var t := ""
+	if taeter == 0:
+		t = "Du bist ausgeschieden" if opfer == ich else "%s ist ausgeschieden" % name_von(opfer)
+	elif taeter == ich:
+		t = "Du hast %s besiegt" % name_von(opfer)
+	elif opfer == ich:
+		t = "%s hat dich besiegt" % name_von(taeter)
+	else:
+		t = "%s hat %s besiegt" % [name_von(taeter), name_von(opfer)]
+	main.hud.kill_melden(t, taeter == ich)
+
+func _runde_ende(sieger: int, fin := false) -> void:
 	if not runde_laeuft or vorbei:
 		return
 	runde_laeuft = false
@@ -512,43 +806,93 @@ func _runde_ende(host_siegt: bool, fin := false) -> void:
 		await get_tree().create_timer(FINISHER_DAUER, true).timeout
 		if not aktiv or lauf != _lauf:
 			return
-	punkte[0 if host_siegt else 1] += 1
-	var schluss: bool = punkte[0] >= SIEGE or punkte[1] >= SIEGE
-	_runde_vorbei.rpc(host_siegt, punkte[0], punkte[1], schluss)
+	if sieger != 0:
+		siege[sieger] = int(siege.get(sieger, 0)) + 1
+	var schluss := false
+	for p in siege:
+		if int(siege[p]) >= SIEGE:
+			schluss = true
+	_an_alle("runde_vorbei", [sieger, siege, kills, schluss])
+	_n_runde_vorbei(ich, sieger, siege, kills, schluss)
 	await get_tree().create_timer(PAUSE + (0.8 if schluss else 0.0), true).timeout
 	if not aktiv or lauf != _lauf:
 		return
 	if schluss:
-		_duell_vorbei.rpc(host_siegt, punkte[0], punkte[1])
+		_an_alle("duell_vorbei", [siege, kills, tode, false])
+		_n_duell_vorbei(ich, siege, kills, tode, false)
 	else:
 		_runde_starten(runde + 1)
 
-@rpc("authority", "call_local", "reliable")
-func _runde_vorbei(host_siegt: bool, ph: int, pg: int, schluss: bool) -> void:
-	if not aktiv:
+func _n_runde_vorbei(von: int, sieger: int, sg: Dictionary, kl: Dictionary, schluss: bool) -> void:
+	if not aktiv or von != 1:
 		return
 	runde_laeuft = false
-	punkte = [ph, pg]
+	siege = sg.duplicate()
+	kills = kl.duplicate()
 	vorbei = schluss
-	var ich_siege := host_siegt == host
 	var s := _spielerin()
 	if s:
 		s.steuerbar = false
-	var p := meine_punkte()
-	if schluss:
-		main.hud.melden("Sieg!" if ich_siege else "Niederlage", "%d : %d" % p, true)
-	else:
-		main.hud.melden("Runde gewonnen" if ich_siege else "Runde verloren", "%d : %d" % p, true)
-
-@rpc("authority", "call_local", "reliable")
-func _duell_vorbei(host_siegt: bool, ph: int, pg: int) -> void:
-	if not aktiv:
+	if spieler.size() <= 2:
+		var ich_siege := sieger == ich
+		var p := meine_punkte()
+		if schluss:
+			main.hud.melden("Sieg!" if ich_siege else "Niederlage", "%d : %d" % p, true)
+		else:
+			main.hud.melden("Runde gewonnen" if ich_siege else ("Runde verloren" if sieger != 0 else "Unentschieden"), "%d : %d" % p, true)
 		return
-	punkte = [ph, pg]
-	var ich_siege := host_siegt == host
-	var p := meine_punkte()
-	main.duell_ende("Sieg!" if ich_siege else "Niederlage", ("Du hast das Duell %d : %d gewonnen." if ich_siege else "Du hast das Duell %d : %d verloren.") % p)
+	var unten := "Du: %d Runden, %d Kills" % [siege.get(ich, 0), kills.get(ich, 0)]
+	if sieger == ich:
+		main.hud.melden("Spiel gewonnen!" if schluss else "Runde gewonnen", unten, true)
+	elif sieger != 0:
+		main.hud.melden(("%s gewinnt das Spiel" if schluss else "%s gewinnt die Runde") % name_von(sieger), unten, true)
+	else:
+		main.hud.melden("Keine überlebt", unten, true)
 
-## Punkte aus eigener Sicht: [meine, ihre]
+## Spiel entschieden: Rangliste (Kills, dann Rundensiege), dann zurueck ins Menue
+func _n_duell_vorbei(von: int, sg: Dictionary, kl: Dictionary, td: Dictionary, alle_weg: bool) -> void:
+	if not aktiv or von != 1:
+		return
+	siege = sg.duplicate()
+	kills = kl.duplicate()
+	tode = td.duplicate()
+	var r := rangliste()
+	var platz := 1
+	var zeilen: Array = []
+	for i in r.size():
+		var e: Dictionary = r[i]
+		if i > 0 and (e.kills != r[i - 1].kills or e.siege != r[i - 1].siege):
+			platz = i + 1
+		e.platz = platz
+		var wer: String = "Du" if e.peer == ich else name_von(e.peer)
+		var fig: String = ""
+		var a := String(arten.get(e.peer, ""))
+		if SPIELERIN.FIGUREN.has(a):
+			fig = " (%s)" % SPIELERIN.FIGUREN[a].name
+		zeilen.append("Platz %d:  %s%s – %d %s, %d %s" % [platz, wer, fig, e.kills, "Kill" if e.kills == 1 else "Kills", e.siege, "Runde" if e.siege == 1 else "Runden"])
+	var mein := 1
+	for e in r:
+		if e.peer == ich:
+			mein = e.platz
+	var titel := "Sieg!" if mein == 1 else "Platz %d" % mein
+	var text := "\n".join(zeilen)
+	if alle_weg:
+		text = "Alle anderen haben das Spiel verlassen.\n" + text
+	main.duell_ende(titel, text)
+
+## [{peer, kills, siege, tode}] sortiert: mehr Kills vorn, bei Gleichstand mehr Rundensiege, dann weniger Tode
+func rangliste() -> Array:
+	var l: Array = []
+	for p in spieler:
+		l.append({"peer": p, "kills": int(kills.get(p, 0)), "siege": int(siege.get(p, 0)), "tode": int(tode.get(p, 0))})
+	l.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if a.kills != b.kills:
+			return a.kills > b.kills
+		if a.siege != b.siege:
+			return a.siege > b.siege
+		return a.tode < b.tode)
+	return l
+
+## Rundensiege aus eigener Sicht: [meine, die der (ersten) anderen]
 func meine_punkte() -> Array:
-	return [punkte[0], punkte[1]] if host else [punkte[1], punkte[0]]
+	return [int(siege.get(ich, 0)), int(siege.get(gegner_id, 0))]
