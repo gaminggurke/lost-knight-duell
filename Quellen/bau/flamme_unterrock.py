@@ -158,6 +158,11 @@ for s,li in (('R',K['beinR']),('L',K['beinL'])):
     bmB=bmesh.new(); bmB.from_mesh(me); bmesh.ops.delete(bmB,geom=[f for f in bmB.faces if f.index not in set(k.tolist())],context='FACES'); BVB[s]=BVHTree.FromBMesh(bmB); bmB.free()
 
 hell=(fcol.min(1)>.45)&~haut&~rot&np.isin(lab,[K['rock'],K['rumpf']])&(fc[:,2]>.84)&(fc[:,2]<1.0)&(hz<.2)&~boden&~weg_r&~weg_b
+# dazu: Rockflaechen mit aufgemalter Haut und helle Rock-/Rumpf-Reste (auch tiefer, bis z .76), die man in Ruhe von aussen NICHT sieht
+# (innere Stuecke des alten Klumpens, beim Sprinten als Fetzen am Po und als Lappen im Schritt sichtbar). Sichtbare (Saum, Spitze) bleiben.
+kand=np.nonzero((((lab==K['rock'])&haut)|(np.isin(lab,[K['rock'],K['rumpf']])&(fcol.min(1)>.45)&~haut&~rot))&(fc[:,2]>.76)&(fc[:,2]<1.06)&(hz<.24)&~boden&~weg_r&~hell)[0]
+vk_=sichtbar(kand); hell[kand[~vk_]]=True
+print('UR innere Haut-/Hell-Reste weg',int((~vk_).sum()),'von',len(kand),'(sichtbare bleiben)')
 print('UR helle Reste weg',int(hell.sum()),'Teile',{L[x]:int((lab[hell]==x).sum()) for x in np.unique(lab[hell])})
 if '--debug' in sys.argv:
     # Diagnose: nichts loeschen, wegfallende Flaechen nach Grund einfaerben (gruen Boden, blau Rumpf, magenta Bein, gelb helle Reste) und als /tmp/opencode/ur_debug.blend speichern
