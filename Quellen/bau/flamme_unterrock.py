@@ -1,0 +1,426 @@
+# Flammenschuetzin: unter dem Rock ein natuerlich geformter Po (Huefte, Po, Schoss, Oberschenkel bis zum Strumpfband) aus dem Ult-Koerper
+# statt des Klumpens aus dem Bild-zu-3D-Netz, dazu eine rote Innenseite des Rocks. Vorgehen wie daemon_unterleib.py (Unterleib der Daemonin).
+# Kette: ... -> flamme_wippe.py -> flamme_unterleib.py -> hier -> flamme_export.py. Aufruf: blender -b -Y --python flamme_unterrock.py -- <work/flamme>
+# Liest work/flamme/flamme_unterleib.blend, schreibt work/flamme/flamme_unterrock.blend. Nur das Netz "Flamme" aendert sich:
+# - weg: der Klumpen unter dem Rock. Das sind die Rumpf-Flaechen unter dem Rockbund, die Bein-Flaechen oberhalb der Strumpfband-Oberkante
+#   und der "Boden", mit dem das alte Netz den Rock auf Saumhoehe zwischen den Beinen schloss (als Rock markiert, hing an den Rock-Knochen).
+#   Die Strumpfbaender werden knapp unter ihrer Oberkante sauber abgeschnitten (eine Ebene je Bein).
+# - neu, Material Haut_Ult wie der zweite Skin: die Flaechen des Ult-Koerpers (mit Punkt 2: Pofalte, Scham) von UNTER unter der
+#   Schnittkante bis ZOBEN (unter dem Obi). Form vom Ult-Koerper; nur am Strumpfband an die alte Beinflaeche angelegt (knapp darunter)
+#   und unter Rock und Obi mit Abstand. Gewichte vom Ult-Koerper, am Strumpfband und unter dem Obi weich in die des Netzes uebergehend.
+#   Vertexfarbe "Farbe" = genau die des Ult-Koerpers (Hautschattierung wie im zweiten Skin, keine Angleichung an die Textur).
+#   Die alten Punkte bekommen Weiss (im Spiel Albedo x Farbe, also unveraendert).
+# - neu, Material Rock_Innen: die Innenseite des Rocks (umgedrehte Kopie der Rockflaechen, INNEN mm nach innen, dieselben Gewichte),
+#   roter Stoff, etwas dunkler als aussen, zum Bund hin dunkler; offene Raender sind mit der Aussenseite verbunden.
+# Der zweite Skin (UltKoerper, UltRest), die Rock-Knochen und alle anderen Netze bleiben unveraendert.
+import bpy, bmesh, sys, os, math, numpy as np
+from mathutils import Vector
+from mathutils.bvhtree import BVHTree
+from mathutils.kdtree import KDTree
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from flamme_masse import J
+A_=sys.argv[sys.argv.index('--')+1:]; WORK=A_[0]+'/'
+bpy.ops.wm.open_mainfile(filepath=WORK+'flamme_unterleib.blend')
+L=['kopf','haare','rumpf','armR','armL','handR','handL','bogen','sehne','aermelR','aermelL','rock','beinR','beinL']; K={n:i for i,n in enumerate(L)}
+LAB_UL,LAB_RI=14,15          # neue Etiketten: Unterleib (Haut_Ult), Rock innen
+ZOBEN=1.10                   # Oberkante des neuen Bereichs (unter dem Obi)
+UNTER=.02                    # so weit reicht die neue Haut unter das Strumpfband
+INNEN=.001                   # Abstand der Rock-Innenseite
+cx,cy=0.0,-.045              # Hueftachse (wie die Rockketten in flamme_rig.py)
+def ss(t): t=np.clip(t,0,1); return t*t*(3-2*t)
+def lin(c): c=np.asarray(c,float); return np.where(c<=.04045,c/12.92,((c+.055)/1.055)**2.4)
+def segd(P,a,b): q=b-a; t=np.clip(((P-a)@q)/(q@q),0,1); return np.linalg.norm(P-a-t[:,None]*q,axis=1)
+fl=bpy.data.objects['Flamme']; me=fl.data; uk=bpy.data.objects['UltKoerper']; mu=uk.data
+
+# ---------------------------------------------------------------- 0. Netz Flamme lesen
+n=len(me.vertices); P=np.empty(n*3); me.vertices.foreach_get('co',P); P=P.reshape(-1,3)
+nf=len(me.polygons); lab=np.empty(nf,np.int32); me.attributes['lab'].data.foreach_get('value',lab)
+fc=np.empty(nf*3); me.polygons.foreach_get('center',fc); fc=fc.reshape(-1,3); fn=np.empty(nf*3); me.polygons.foreach_get('normal',fn); fn=fn.reshape(-1,3)
+ls=np.empty(nf,np.int64); me.polygons.foreach_get('loop_start',ls); lt=np.empty(nf,np.int64); me.polygons.foreach_get('loop_total',lt)
+fvi=np.empty(len(me.loops),np.int64); me.loops.foreach_get('vertex_index',fvi)
+uv=np.empty(len(me.loops)*2); me.uv_layers.active.data.foreach_get('uv',uv); uv=uv.reshape(-1,2)
+mt=me.materials[0]; cm=[nd.image for nd in mt.node_tree.nodes if nd.type=='TEX_IMAGE' and nd.image and nd.image.name.startswith('Color')][0]
+w_,h_=cm.size; CI=np.empty(w_*h_*4,np.float32); cm.pixels.foreach_get(CI); CI=CI.reshape(h_,w_,4)[...,:3]
+for ax_ in (0,1): CI=sum(np.roll(CI,s_,ax_) for s_ in (-2,-1,0,1,2))/5 # 5x5 weich fuer Farbproben
+fuv=np.add.reduceat(uv,ls)/lt[:,None]; fcol=CI[np.clip((fuv[:,1]*h_).astype(int),0,h_-1),np.clip((fuv[:,0]*w_).astype(int),0,w_-1)]
+gn=[g.name for g in fl.vertex_groups]; W=np.zeros((n,len(gn)),np.float32)
+for v in me.vertices:
+    for e in v.groups: W[v.index,e.group]=e.weight
+wr=W[:,[i for i,g in enumerate(gn) if g.startswith('rock')]].sum(1); wrf=np.add.reduceat(wr[fvi],ls)/lt
+hz=np.hypot(fc[:,0]-cx,fc[:,1]-cy); ang=np.degrees(np.arctan2(fc[:,0]-cx,-(fc[:,1]-cy)))%360
+rad=np.stack([fc[:,0]-cx,fc[:,1]-cy,np.zeros(nf)],1)/np.maximum(hz,1e-6)[:,None]
+haut=(fcol[:,0]>.55)&(fcol[:,0]-fcol[:,2]>.12)&(fcol[:,1]>.35)&(fcol.min(1)<=.72)
+rot=(fcol[:,0]>.35)&(fcol[:,1]<.25)&(fcol[:,2]<.25)
+print('UR Flamme: Punkte',n,'Flaechen',nf,'Materialien',[m.name[:12] for m in me.materials])
+
+# ---------------------------------------------------------------- 1. Sichtbarkeit von aussen (Ruhelage): je Flaeche 15 Strahlen von schraeg aussen
+# (um die Richtung von der Hueftachse weg +-60 Grad, von 10 Grad unten bis 40 Grad oben); sichtbar, wenn ein Strahl zuerst diese Flaeche trifft.
+# Verdecken koennen alle Flaechen ausser den Haaren (die haengen im Spiel per Physik auch anders).
+keepF=np.nonzero(lab!=K['haare'])[0]; FPOLY=[me.polygons[i].vertices[:] for i in keepF]
+bvhA=BVHTree.FromPolygons([tuple(p) for p in P],FPOLY); idxA=keepF
+def sichtbar(ids):
+    out=np.zeros(len(ids),bool)
+    for k,i in enumerate(ids):
+        r0=rad[i]; c=Vector(fc[i])
+        for al in (-60,-30,0,30,60):
+            ca,sa=math.cos(math.radians(al)),math.sin(math.radians(al)); hx,hy=r0[0]*ca-r0[1]*sa,r0[0]*sa+r0[1]*ca
+            for be in (-10,15,40):
+                cb,sb=math.cos(math.radians(be)),math.sin(math.radians(be)); d=Vector((hx*cb,hy*cb,sb))
+                if d.dot(Vector(fn[i]))<=.05: continue
+                h=bvhA.ray_cast(c+d*.6,-d,.62)
+                if h[0] is not None and (idxA[h[2]]==i or (h[0]-c).length<.002): out[k]=True; break
+            if out[k]: break
+    return out
+# ---------------------------------------------------------------- 1b. Rock: Aussenflaeche mit waagerechten Strahlen von aussen auf die Hueftachse (je 1 Grad und 4 mm),
+# getroffen werden Rockflaechen und die roten Rumpf-Flaechen am Rockbund, die nach aussen zeigen (Quasten, Boden und Rueckseiten zaehlen nicht).
+# Was mehr als TIEF innerhalb dieser Aussenflaeche liegt (am Bund ab z .98 schon ab TIEF_BUND), ist Klumpen bzw. der Boden zwischen den Beinen.
+TIEF,TIEF_BUND=.025,.015
+rk=np.nonzero(lab==K['rock'])[0]
+aussen_k=np.nonzero(((lab==K['rock'])|((lab==K['rumpf'])&rot&(fc[:,2]>.97)))&(fc[:,2]<1.08))[0]
+bvhO=BVHTree.FromPolygons([tuple(p) for p in P],[me.polygons[i].vertices[:] for i in aussen_k])
+GA=np.arange(0,360,1.0); GZ=np.arange(.86,1.072,.004); RG=np.full((len(GZ),len(GA)),np.nan)
+for iz,zz in enumerate(GZ):
+    for ia,a in enumerate(GA):
+        d=Vector((math.sin(math.radians(a)),-math.cos(math.radians(a)),0)); o=Vector((cx,cy,zz))+d*.6; rest=.6
+        for _ in range(4):
+            h=bvhO.ray_cast(o,-d,rest)
+            if h[0] is None: break
+            j=aussen_k[h[2]]; r_=math.hypot(h[0].x-cx,h[0].y-cy)
+            if fn[j]@rad[j]>.25 and r_>.09: RG[iz,ia]=r_; break
+            o=h[0]-d*1e-4; rest=r_-1e-4
+            if rest<.05: break
+for iz in range(len(GZ)): # Luecken je Hoehe ueber den Winkel fuellen
+    ok=np.isfinite(RG[iz])
+    if ok.sum()>=3: RG[iz,~ok]=np.interp(GA[~ok],GA[ok],RG[iz,ok],period=360)
+for iz in range(len(GZ)-2,-1,-1): # ganz ohne Treffer: vom Band darueber
+    if not np.isfinite(RG[iz]).any(): RG[iz]=RG[iz+1]
+for iz in range(1,len(GZ)):
+    if not np.isfinite(RG[iz]).any(): RG[iz]=RG[iz-1]
+def aussen_r(F):
+    a=np.degrees(np.arctan2(F[:,0]-cx,-(F[:,1]-cy)))%360; zf=np.clip((F[:,2]-GZ[0])/.004,0,len(GZ)-1.001); i0=np.floor(zf).astype(int); fz=zf-i0
+    a0=np.floor(a).astype(int)%360; a1=(a0+1)%360; fa=a-np.floor(a)
+    r0=RG[i0,a0]*(1-fa)+RG[i0,a1]*fa; r1=RG[i0+1,a0]*(1-fa)+RG[i0+1,a1]*fa; return r0*(1-fz)+r1*fz
+tief=aussen_r(fc)-hz
+inner=(fc[:,2]>.85)&(fc[:,2]<1.06)&(tief>np.where(fc[:,2]>=.98,TIEF_BUND,TIEF))
+boden=(lab==K['rock'])&inner
+print('UR Rock: Aussenflaeche aus',int(np.isfinite(RG).sum()),'Strahlen; Flaechen',len(rk),'Boden weg',int(boden.sum()),'z %.3f-%.3f'%(fc[boden,2].min(),fc[boden,2].max()) if boden.any() else '','r median %.3f'%np.median(hz[boden]) if boden.any() else '')
+
+# ---------------------------------------------------------------- 2. Strumpfband-Oberkante je Bein = Grenze Haut / Band in der Textur: je 10 Grad um die Beinachse
+# (3-mm-Faecher entlang der Achse) dort, wo die Haut aufhoert; Ebene durch diese Kantenpunkte, dazu je 10 Grad die Abweichung der Kante von
+# der Ebene (der Schnitt folgt der Kante, 3 mm ins Band hinein: der weisse Rand und der rote Streifen bleiben ganz).
+EB={}
+def phi_von(Q,e):
+    q=Q-e['a']; q=q-np.outer(q@e['ax'],e['ax']); return np.degrees(np.arctan2(q@e['e2'],q@e['e1']))%360
+def delta_von(ph,e):
+    x=ph/10.0; i0=np.floor(x).astype(int)%36; i1=(i0+1)%36; f=x-np.floor(x); return e['dl'][i0]*(1-f)+e['dl'][i1]*f
+for s in 'RL':
+    a=J['hip'+s]; b=J['knee'+s]; ax=(b-a)/np.linalg.norm(b-a); e1=np.cross(ax,[0,0,1.]); e1/=np.linalg.norm(e1); e2=np.cross(ax,e1)
+    e=dict(a=a,ax=ax,e1=e1,e2=e2); t=(fc-a)@ax; ph=phi_von(fc,e)
+    m=(lab==K['bein'+s])&(t>.06)&(t<.26); pts=[]; phs=[]; tks=[]; TB=np.arange(.06,.26,.003)
+    for p0 in range(0,360,10):
+        k=np.nonzero(m&(np.abs((ph-p0+180)%360-180)<6))[0]
+        if len(k)<20: continue
+        fr=np.array([haut[kk].mean() if len(kk)>=2 else np.nan for kk in [k[(t[k]>=t0)&(t[k]<t0+.003)] for t0 in TB]])
+        i_s=None; n_h=0
+        for i in range(len(fr)-1):
+            if np.isnan(fr[i]): continue
+            if fr[i]>=.5: n_h+=1; continue
+            if n_h>=3 and (np.isnan(fr[i+1]) or fr[i+1]<.5): i_s=i; break
+        if i_s is None: continue
+        te=TB[i_s]; kk=k[(t[k]>=te-.004)&(t[k]<te+.002)]
+        if len(kk)<2: continue
+        pts.append(fc[kk].mean(0)); phs.append(p0); tks.append(te)
+    pts=np.array(pts); phs=np.array(phs); ok=np.ones(len(pts),bool)
+    for it in range(2):
+        c=pts[ok].mean(0); nrm=np.linalg.svd(pts[ok]-c)[2][2]
+        if nrm@ax<0: nrm=-nrm
+        res=(pts-c)@nrm; ok=np.abs(res-np.median(res))<.015
+    dl=np.interp(np.arange(0,360,10),phs[ok],res[ok],period=360); dl=(np.roll(dl,1)+2*dl+np.roll(dl,-1))/4
+    e.update(c=c,n=nrm,dl=dl+.003); EB[s]=e
+    print('UR Strumpfband',s,'Kantenpunkte',len(pts),'davon genutzt',int(ok.sum()),'t der Kante',np.round(np.percentile(tks,[5,50,95]),3).tolist(),'Ebene',np.round(c,3).tolist(),np.round(nrm,3).tolist(),'Kante gegen Ebene mm',np.round(dl*1000,1).tolist())
+def bein_naechst(Q): return np.where(segd(Q,J['hipR'],J['kneeR'])<segd(Q,J['hipL'],J['kneeL']),0,1)
+def schnitt_abst(Q,s): e=EB[s]; return (Q-e['c'])@e['n']-delta_von(phi_von(Q,e),e)
+def unter_schnitt(Q):
+    s_=bein_naechst(Q); return np.where(s_==0,schnitt_abst(Q,'R'),schnitt_abst(Q,'L')),s_
+# ---------------------------------------------------------------- 3. was vom Klumpen wegfaellt (ausser den Beinflaechen, die erst nach dem Schnitt)
+# Rumpf: unter dem Rockbund mehr als TIEF innerhalb der Rock-Aussenflaeche (Klumpen), dazu die Haut im Schlitz (die neue Haut liegt dort)
+weg_r=(lab==K['rumpf'])&(hz<.26)&(fc[:,2]<1.045)&(inner|haut)
+print('UR Rumpf weg',int(weg_r.sum()),'(innen',int((weg_r&inner).sum()),'Haut',int((weg_r&haut).sum()),')')
+du,sb=unter_schnitt(fc); weg_b=np.isin(lab,[K['beinR'],K['beinL']])&(du<0)&(fc[:,2]>.5)
+# Hautproben (Textur) der wegfallenden Haut, fuer den Farbton der neuen Haut
+kref=np.nonzero((weg_r|weg_b)&haut)[0]; vref=sichtbar(kref); ref=kref[vref]; RC=lin(fcol[ref]); RP=fc[ref]
+print('UR Hautproben (in Ruhe sichtbare Haut, die wegfaellt)',len(ref),'von',len(kref),'Farbe linear median',np.round(np.median(RC,0),3).tolist())
+# alte Beinflaeche am Strumpfband (fuer das Anlegen der neuen Haut): Bein-Flaechen bis 7 cm ueber und 5 cm unter dem Schnitt, ohne Klumpen
+BVB={}
+for s,li in (('R',K['beinR']),('L',K['beinL'])):
+    ds_=schnitt_abst(fc,s); k0=np.nonzero((lab==li)&(ds_>-.12)&(ds_<.05))[0]; k=k0[sichtbar(k0)|(ds_[k0]>-.004)]
+    print('UR alte Beinflaeche',s,'Flaechen',len(k0),'sichtbar oder Band',len(k))
+    bmB=bmesh.new(); bmB.from_mesh(me); bmesh.ops.delete(bmB,geom=[f for f in bmB.faces if f.index not in set(k.tolist())],context='FACES'); BVB[s]=BVHTree.FromBMesh(bmB); bmB.free()
+
+if '--debug' in sys.argv:
+    # Diagnose: nichts loeschen, wegfallende Flaechen nach Grund einfaerben (gruen Boden, blau Rumpf, magenta Bein) und als /tmp/opencode/ur_debug.blend speichern
+    bmD=bmesh.new(); bmD.from_mesh(me); bmD.faces.ensure_lookup_table()
+    hell=(fcol.min(1)>.45)&~haut&~rot&np.isin(lab,[K['rock'],K['rumpf'],K['beinR'],K['beinL']])&(fc[:,2]>.84)&(fc[:,2]<1.0)&(hz<.2)&~boden&~weg_r&~weg_b
+    kh_=np.nonzero(hell)[0]; print('UR DEBUG helle Reste',len(kh_),'Teile',{L[x]:int((lab[kh_]==x).sum()) for x in np.unique(lab[kh_])},'tief cm',np.round(np.percentile(tief[kh_]*100,[5,25,50,75,95]),1).tolist() if len(kh_) else '-')
+    for nm_,col_ in (('_dbg_boden',(0,1,0,1)),('_dbg_rumpf',(0,.3,1,1)),('_dbg_bein',(1,0,1,1)),('_dbg_hell',(1,.9,0,1))):
+        m_=bpy.data.materials.new(nm_); m_.diffuse_color=col_; m_.use_nodes=True; [x for x in m_.node_tree.nodes if x.type=='BSDF_PRINCIPLED'][0].inputs['Base Color'].default_value=col_; me.materials.append(m_)
+    for f in bmD.faces:
+        i=f.index
+        if boden[i]: f.material_index=1
+        elif weg_r[i]: f.material_index=2
+        elif weg_b[i]: f.material_index=3
+        elif hell[i]: f.material_index=4
+    bmD.to_mesh(me); bmD.free()
+    vb=np.nonzero(weg_b)[0]; vsb=sichtbar(vb); vr=np.nonzero(weg_r)[0]; vsr=sichtbar(vr)
+    print('UR DEBUG Bein weg',len(vb),'davon sichtbar',int(vsb.sum()),'sichtbar&nicht Haut',int((vsb&~haut[vb]).sum()),'z dieser',np.round(np.percentile(fc[vb[vsb&~haut[vb]],2],[5,50,95]),3).tolist() if (vsb&~haut[vb]).any() else '-')
+    print('UR DEBUG Rumpf weg',len(vr),'davon sichtbar',int(vsr.sum()),'sichtbar&nicht Haut',int((vsr&~haut[vr]).sum()),'z dieser',np.round(np.percentile(fc[vr[vsr&~haut[vr]],2],[5,50,95]),3).tolist() if (vsr&~haut[vr]).any() else '-')
+    bi=np.nonzero(boden)[0]; vbo=sichtbar(bi); nr=np.einsum('ij,ij->i',fn[bi],rad[bi])
+    print('UR DEBUG Boden',len(bi),'sichtbar',int(vbo.sum()),'Normale radial: <-.3',int((nr<-.3).sum()),'-.3..+.3',int((np.abs(nr)<=.3).sum()),'>.3',int((nr>.3).sum()))
+    for a0,a1 in ((120,170),(190,240),(60,110),(250,300),(330,30)):
+        k=bi[((ang[bi]-a0)%360)<((a1-a0)%360)]
+        if not len(k): continue
+        vk=sichtbar(k); nk=np.einsum('ij,ij->i',fn[k],rad[k])
+        print('UR DEBUG  Winkel %d-%d: Boden %d sichtbar %d, tief cm %s, z %s, r %s, n_rad %s'%(a0,a1,len(k),vk.sum(),np.round(np.percentile(tief[k]*100,[5,50,95]),1).tolist(),np.round(np.percentile(fc[k,2],[5,50,95]),3).tolist(),np.round(np.percentile(hz[k],[5,50,95]),3).tolist(),np.round(np.percentile(nk,[5,50,95]),2).tolist()))
+    bpy.ops.wm.save_as_mainfile(filepath='/tmp/opencode/ur_debug.blend',compress=True); print('UR DEBUG gespeichert'); sys.exit(0)
+# ---------------------------------------------------------------- 4. Schnitt an den Strumpfbaendern, Klumpen entfernen
+bm=bmesh.new(); bm.from_mesh(me); bm.faces.ensure_lookup_table(); bm.verts.ensure_lookup_table()
+ll=bm.faces.layers.int['lab']; dl=bm.verts.layers.deform.active; uvl=bm.loops.layers.uv.active
+lw=bm.faces.layers.int.new('_weg')
+for f in bm.faces: f[lw]=1 if (weg_r[f.index] or boden[f.index]) else 0
+for s in 'RL':
+    e=EB[s]; li=K['bein'+s]; fs=[]
+    for f in bm.faces:
+        if f[ll]!=li: continue
+        if abs(schnitt_abst(np.array(f.calc_center_median())[None],s)[0])<.03: fs.append(f)
+    vs=list({v for f in fs for v in f.verts}); verschub={}
+    for v in vs: # die Kante wird zur Ebene: Punkte um die Abweichung der Kante verschieben, schneiden, zurueck
+        dd=float(delta_von(phi_von(np.array(v.co)[None],e),e)[0]); verschub[v]=dd; v.co=v.co-Vector(e['n'])*dd
+    geom=vs+list({x for f in fs for x in f.edges})+fs
+    r_=bmesh.ops.bisect_plane(bm,geom=geom,dist=1e-6,plane_co=Vector(e['c']),plane_no=Vector(e['n']))
+    for v in vs: v.co=v.co+Vector(e['n'])*verschub[v]
+    nvs=[x for x in r_['geom_cut'] if isinstance(x,bmesh.types.BMVert) and x not in verschub]
+    for v in nvs: v.co=v.co+Vector(e['n'])*float(delta_von(phi_von(np.array(v.co)[None],e),e)[0])
+    print('UR Schnitt',s,'Flaechen',len(fs),'neue Punkte',len(nvs))
+bm.faces.ensure_lookup_table()
+for f in bm.faces:
+    if f[ll] in (K['beinR'],K['beinL']):
+        c=np.array(f.calc_center_median())[None]; d_,_s=unter_schnitt(c)
+        if d_[0]<0 and c[0,2]>.5: f[lw]=1
+wf=[f for f in bm.faces if f[lw]]; print('UR Flaechen weg gesamt',len(wf))
+bmesh.ops.delete(bm,geom=wf,context='FACES')
+bmesh.ops.delete(bm,geom=[v for v in bm.verts if not v.link_faces],context='VERTS')
+bm.faces.layers.int.remove(lw); bm.verts.ensure_lookup_table(); bm.faces.ensure_lookup_table()
+print('UR nach dem Entfernen: Punkte',len(bm.verts),'Flaechen',len(bm.faces))
+
+# ---------------------------------------------------------------- 5. Ult-Koerper: Bereich waehlen
+nu=len(mu.vertices); U=np.empty(nu*3); mu.vertices.foreach_get('co',U); U=U.reshape(-1,3); mu.update(); NU=np.empty(nu*3); mu.vertex_normals.foreach_get('vector',NU); NU=NU.reshape(-1,3)
+gu=[g.name for g in uk.vertex_groups]; WU=np.zeros((nu,len(gu)),np.float32)
+for v in mu.vertices:
+    for e in v.groups: WU[v.index,e.group]=e.weight
+FU=np.empty(nu*4,np.float32); mu.color_attributes['Farbe'].data.foreach_get('color',FU); FU=FU.reshape(-1,4)[:,:3]
+HB=np.array([nd for nd in bpy.data.materials['Haut_Ult'].node_tree.nodes if nd.type=='BSDF_PRINCIPLED'][0].inputs['Base Color'].default_value[:3])
+arm=WU[:,[i for i,g in enumerate(gu) if g.startswith(('upperarm','forearm','hand','clav'))]].sum(1)>1e-3
+dU,sU=unter_schnitt(U)
+selv=(~arm)&(U[:,2]<=ZOBEN)&(U[:,2]>.5)&(dU<=UNTER)
+UP=[np.array(p.vertices) for p in mu.polygons]
+fsel=np.array([selv[p].all() for p in UP])
+# nur das grosse zusammenhaengende Stueck
+bmU=bmesh.new(); bmU.from_mesh(mu); bmU.faces.ensure_lookup_table(); seen=np.zeros(len(UP),bool); best=[]
+for f0 in np.nonzero(fsel)[0]:
+    if seen[f0]: continue
+    st=[f0]; seen[f0]=True; ids=[]
+    while st:
+        f=st.pop(); ids.append(f)
+        for ed in bmU.faces[f].edges:
+            for g in ed.link_faces:
+                if fsel[g.index] and not seen[g.index]: seen[g.index]=True; st.append(g.index)
+    if len(ids)>len(best): best=ids
+bmU.free(); FL=sorted(best); vi=np.unique(np.concatenate([UP[i] for i in FL])); neu_i={int(j):k for k,j in enumerate(vi)}
+print('UR Ult-Bereich: Flaechen',len(FL),'von',int(fsel.sum()),'Punkte',len(vi),'z %.3f-%.3f'%(U[vi,2].min(),U[vi,2].max()))
+Q=U[vi].copy(); NQ=NU[vi]; dQ=dU[vi]; sQ=sU[vi]
+nb=[[] for _ in vi]
+for i in FL:
+    p=UP[i]
+    for a_,b_ in zip(p,np.roll(p,1)): ka,kb=neu_i[int(a_)],neu_i[int(b_)]; nb[ka].append(kb); nb[kb].append(ka)
+nb=[np.array(sorted(set(x))) for x in nb]
+def glaetten(F,it,fest=None):
+    for _ in range(it):
+        G=np.array([F[x].mean(0) if len(x) else F[k] for k,x in enumerate(nb)])
+        F=np.where(fest[:,None],F,G) if fest is not None else G
+    return F
+
+# ---------------------------------------------------------------- 6. Form: wo in Ruhe ihre Beine zu sehen sind (Oberschenkel unter dem Rock, Strumpfband) genau auf
+# die alte Beinflaeche: naechster Punkt der alten Flaeche (senkrecht darunter, nicht ihr Rand), 0,8 mm darunter, unter dem Strumpfband 1,5 mm;
+# daneben auf 4 cm (Weg ueber die Flaeche) weich in die Form des Ult-Koerpers.
+ziel=np.zeros((len(vi),3)); hat=np.zeros(len(vi),bool)
+for k in range(len(vi)):
+    bv=BVB['R' if sQ[k]==0 else 'L']; p=Vector(Q[k]); h=bv.find_nearest(p,.025)
+    if h[0] is None: continue
+    co,nn,_,dd=h; nn=Vector(nn)
+    if nn.dot(Vector(NQ[k]))<0: nn=-nn
+    if dd>.002 and abs((p-co).dot(nn))<.85*dd: continue
+    dcut=float(unter_schnitt(np.array(co[:])[None])[0][0])
+    ziel[k]=np.array((co-nn*(.0008+.0007*float(ss((dcut+.003)/.006))))[:]); hat[k]=True
+OFF=np.where(hat[:,None],ziel-Q,0.0)
+# Weg ueber die Flaeche zum naechsten angelegten Punkt (Kantenlaengen)
+kl=[np.linalg.norm(Q[x]-Q[k],axis=1) if len(x) else np.zeros(0) for k,x in enumerate(nb)]
+weg=np.where(hat,0.0,np.inf); nah=np.arange(len(vi))
+for _ in range(60):
+    neu_=weg.copy(); nn_=nah.copy()
+    for k,x in enumerate(nb):
+        if not len(x): continue
+        c_=weg[x]+kl[k]; j=int(np.argmin(c_))
+        if c_[j]<neu_[k]: neu_[k]=c_[j]; nn_[k]=nah[x[j]]
+    if np.array_equal(neu_,weg): break
+    weg,nah=neu_,nn_
+fo=np.where(hat,1.0,ss(1-weg/.04))
+O2=np.where(hat[:,None],OFF,OFF[nah]*fo[:,None]); O2=np.where(hat[:,None],O2,glaetten(O2,3))
+Q=Q+O2; fb=ss((dQ+.05)/.04)
+ol=np.linalg.norm(OFF[hat],axis=1) if hat.any() else np.zeros(1)
+print('UR Anlegen an die alte Beinflaeche: Punkte',int(hat.sum()),'Verschiebung mm median %.2f max %.2f, Uebergang bis 4 cm: Punkte %d'%(np.median(ol)*1000,ol.max()*1000,int(((fo>0)&~hat).sum())))# b) unter Rock und Obi: aussen liegt das verbliebene Netz (Rock, Rumpf); Abstand mindestens 6 mm zum Rock, 3 mm zum Rest. Liegt die neue Haut
+# ausserhalb einer von aussen sichtbaren Flaeche (Rock, Rockbund), wird sie dahinter gezogen.
+huelle=[f for f in bm.faces if f[ll] in (K['rock'],K['rumpf']) and f.calc_center_median().z>.85 and f.calc_center_median().z<1.15]
+hc_=np.array([f.calc_center_median()[:] for f in huelle]); hr_=np.stack([hc_[:,0]-cx,hc_[:,1]-cy,np.zeros(len(hc_))],1); hr_/=np.maximum(np.linalg.norm(hr_,axis=1),1e-6)[:,None]
+hn_=np.array([f.normal[:] for f in huelle])
+# Sichtbarkeit der verbliebenen Huelle von aussen (gleiche Strahlen wie oben, gegen das verbliebene Netz ohne Haare)
+bm.verts.index_update(); bm.faces.index_update(); bm.faces.ensure_lookup_table()
+VB_=[v.co[:] for v in bm.verts]; FB_=[f for f in bm.faces if f[ll]!=K['haare']]
+bvhR_=BVHTree.FromPolygons(VB_,[[v.index for v in f.verts] for f in FB_]); hsicht=np.zeros(len(huelle),bool)
+for k,f in enumerate(huelle):
+    c=Vector(hc_[k]); r0=hr_[k]
+    for al in (-60,-30,0,30,60):
+        ca,sa=math.cos(math.radians(al)),math.sin(math.radians(al)); hx,hy=r0[0]*ca-r0[1]*sa,r0[0]*sa+r0[1]*ca
+        for be in (-10,15,40):
+            cb,sb=math.cos(math.radians(be)),math.sin(math.radians(be)); d=Vector((hx*cb,hy*cb,sb))
+            if d.dot(Vector(hn_[k]))<=.05: continue
+            h=bvhR_.ray_cast(c+d*.6,-d,.62)
+            if h[0] is not None and (h[0]-c).length<.003: hsicht[k]=True; break
+        if hsicht[k]: break
+bmH=bmesh.new(); vm={}
+for k,f in enumerate(huelle):
+    vs=[]
+    for v in f.verts:
+        if v not in vm: vm[v]=bmH.verts.new(v.co)
+        vs.append(vm[v])
+    try: g=bmH.faces.new(vs); g.material_index=(0 if f[ll]==K['rock'] else 1)+(2 if hsicht[k] else 0)
+    except ValueError: pass
+bmH.faces.ensure_lookup_table(); bmH.normal_update(); bvhH=BVHTree.FromBMesh(bmH); HM=np.array([g.material_index for g in bmH.faces]); HN=np.array([g.normal[:] for g in bmH.faces])
+print('UR Huelle ueber der neuen Haut: Flaechen',len(huelle),'von aussen sichtbar',int(hsicht.sum()))
+def dehnen(F,r):
+    for _ in range(r): F=np.array([max(F[k],F[x].max()) if len(x) else F[k] for k,x in enumerate(nb)])
+    return F
+wfrei=1-np.clip(glaetten(hat.astype(float)[:,None],4)[:,0]*1.5,0,1); wfrei[hat]=0
+for durchgang in range(10):
+    push=np.zeros(len(vi)); nraus=0
+    for k in np.nonzero((Q[:,2]>.86)&~hat)[0]:
+        p=Vector(Q[k]); nn=Vector(NQ[k]); h=bvhH.ray_cast(p,nn,.03)
+        if h[0] is not None:
+            mind=.006 if HM[h[2]]%2==0 else .003
+            if h[3]<mind: push[k]=mind-h[3]
+        hi=bvhH.ray_cast(p,-nn,.03) # neue Haut ausserhalb einer sichtbaren Flaeche?
+        if hi[0] is not None and HM[hi[2]]>=2 and HN[hi[2]]@NQ[k]>0: push[k]=max(push[k],hi[3]+(.006 if HM[hi[2]]%2==0 else .003)); nraus+=1
+    if not push.any(): break
+    # weiche Huelle ueber den noetigen Verschiebungen (keine Dellen, die den Falten von Rock und Obi folgen): erst aufweiten und glaetten,
+    # dann nach aussen weich abklingen lassen (einige cm); nie weniger als noetig
+    ps=dehnen(push,3)
+    for _ in range(6): ps=glaetten(ps[:,None],1)[:,0]
+    ps=np.maximum(push,ps); pe=ps.copy()
+    for _ in range(60): pe=np.maximum(ps,.98*glaetten(pe[:,None],1)[:,0])
+    p2=pe*wfrei; Q=Q-NQ*p2[:,None]
+    print('UR Abstand zu Rock/Obi, Durchgang',durchgang,': Punkte',int((push>0).sum()),'davon ausserhalb',nraus,'max %.1f mm'%(push.max()*1000),'weich verschoben',int((p2>1e-4).sum()))
+# ---------------------------------------------------------------- 7. Gewichte: Ult; am Band und unter dem Obi weich in die des Netzes
+for g in gu:
+    if g not in fl.vertex_groups: fl.vertex_groups.new(name=g)
+gi={g.name:g.index for g in fl.vertex_groups}
+def kd_aus(vs):
+    kd=KDTree(len(vs))
+    for i,v in enumerate(vs): kd.insert(v.co,i)
+    kd.balance(); return kd
+bein_v={s:[v for v in bm.verts if any(f[ll]==K['bein'+s] for f in v.link_faces)] for s in 'RL'}
+obi_v=[v for v in bm.verts if any(f[ll]==K['rumpf'] for f in v.link_faces) and not any(dl in () for _ in ()) and sum(w for gidx,w in v[dl].items() if gn[gidx].startswith('rock'))<.01 and v.co.z>1.0]
+KB={s:kd_aus(bein_v[s]) for s in 'RL'}; KO=kd_aus(obi_v)
+ft=ss((Q[:,2]-1.03)/.05)
+GW=[]
+for k,j in enumerate(vi):
+    w={gi[gu[g]]:float(WU[j,g]) for g in np.nonzero(WU[j]>1e-4)[0]}
+    for f_,kd,vs in ((fb[k],KB['R' if sQ[k]==0 else 'L'],bein_v['R' if sQ[k]==0 else 'L']),(ft[k],KO,obi_v)):
+        if f_<=0: continue
+        co,i,dd=kd.find(Q[k]); wf_={g_:x for g_,x in vs[i][dl].items()}
+        w={g_:(1-f_)*w.get(g_,0)+f_*wf_.get(g_,0) for g_ in set(w)|set(wf_)}
+    top=sorted(w.items(),key=lambda x:-x[1])[:4]; sm=sum(x for _,x in top)
+    GW.append({g_:x/sm for g_,x in top if x>1e-4})
+print('UR Gewichte: Uebergang Band',int((fb>0).sum()),'Obi',int((ft>0).sum()),'Punkte; Einfluesse max',max(len(w) for w in GW))
+
+# ---------------------------------------------------------------- 8. Farbe: genau die Vertexfarbe "Farbe" des Ult-Koerpers (Hautschattierung wie im zweiten Skin, Material
+# Haut_Ult wie dort). Keine Angleichung an die Textur: keine eingebackenen Schatten, keine Flecken; die Farbe laeuft ueber Bund und Strumpfband
+# ohne Kante weiter, weil sie dort dieselbe ist wie am Ult-Koerper.
+FARBE=np.clip(FU[vi],0,1)
+print('UR Farbe: wie UltKoerper (Farbe unveraendert), Albedo median',np.round(np.median(HB*FARBE,0),3).tolist(),'min',np.round((HB*FARBE).min(0),3).tolist(),'Ult-Koerper gesamt median',np.round(np.median(HB*FU,0),3).tolist())
+# ---------------------------------------------------------------- 9. Materialien, Farbattribut, neue Haut einsetzen
+mh=bpy.data.materials['Haut_Ult']
+if mh.name not in [m.name for m in me.materials if m]: me.materials.append(mh)
+MI_H=[m.name for m in me.materials].index(mh.name)
+rf=fcol[(lab==K['rock'])&~boden&rot]; ROT=lin(np.median(rf,0))*.95
+mr=bpy.data.materials.get('Rock_Innen') or bpy.data.materials.new('Rock_Innen'); mr.use_nodes=True
+br=[nd for nd in mr.node_tree.nodes if nd.type=='BSDF_PRINCIPLED'][0]; br.inputs['Base Color'].default_value=(*ROT,1.0); br.inputs['Roughness'].default_value=.65
+for k_ in ('Specular IOR Level','Specular'):
+    if k_ in br.inputs: br.inputs[k_].default_value=.35; break
+mr.use_backface_culling=True
+if mr.name not in [m.name for m in me.materials if m]: me.materials.append(mr)
+MI_R=[m.name for m in me.materials].index(mr.name)
+print('UR Rock_Innen Grundfarbe linear',np.round(ROT,3).tolist())
+cl=bm.verts.layers.float_color.new('Farbe')
+for v in bm.verts: v[cl]=(1.0,1.0,1.0,1.0)
+la_=bm.verts.layers.int.get('alt')
+uvU=mu.uv_layers[0].data if len(mu.uv_layers) else None
+nv=[]
+for k in range(len(vi)):
+    v=bm.verts.new(Q[k]); nv.append(v); v[cl]=(*FARBE[k],1.0)
+    for g_,x in GW[k].items(): v[dl][g_]=x
+    if la_: v[la_]=-1
+n_f=0
+for i in FL:
+    p=mu.polygons[i]
+    try: f=bm.faces.new([nv[neu_i[int(j)]] for j in p.vertices])
+    except ValueError: continue
+    f.material_index=MI_H; f.smooth=True; f[ll]=LAB_UL; n_f+=1
+    if uvU:
+        for l_,li_ in zip(f.loops,p.loop_indices): l_[uvl].uv=uvU[li_].uv
+print('UR neue Haut: Punkte',len(nv),'Flaechen',n_f)
+
+# ---------------------------------------------------------------- 10. Rock-Innenseite: umgedrehte Kopie der Rockflaechen, INNEN nach innen
+bm.normal_update()
+rf_=[f for f in bm.faces if f[ll]==K['rock']]
+rv=sorted({v for f in rf_ for v in f.verts},key=lambda v:v.index)
+offen=[e for e in {e for f in rf_ for e in f.edges} if len(e.link_faces)==1]
+kopie={}
+for v in rv:
+    w=bm.verts.new(v.co-v.normal*INNEN); kopie[v]=w
+    for g_,x in v[dl].items(): w[dl][g_]=x
+    z=v.co.z; g=.82+.18*float(ss((1.06-z)/.16)); w[cl]=(g,g,g,1.0)
+    if la_: w[la_]=-1
+n_i=0
+for f in rf_:
+    try: g=bm.faces.new([kopie[v] for v in reversed(f.verts)])
+    except ValueError: continue
+    g.material_index=MI_R; g.smooth=f.smooth; g[ll]=LAB_RI; n_i+=1
+    for l_,l0 in zip(g.loops,reversed(f.loops)): l_[uvl].uv=l0[uvl].uv
+n_b=0
+for e in offen:
+    a_,b_=e.verts; f0=e.link_faces[0]
+    # Reihenfolge wie in der Aussenflaeche, damit die Randflaeche nach aussen (unten) zeigt
+    lp=[l for l in f0.loops if l.edge==e][0]
+    a_,b_=(lp.vert,lp.link_loop_next.vert)
+    try: g=bm.faces.new([b_,a_,kopie[a_],kopie[b_]])
+    except ValueError: continue
+    g.material_index=MI_R; g.smooth=True; g[ll]=LAB_RI; n_b+=1
+print('UR Rock innen: Flaechen',n_i,'Rand',n_b,'(offene Kanten',len(offen),')')
+
+bm.to_mesh(me); bm.free(); me.update()
+me.color_attributes.active_color=me.color_attributes['Farbe']
+try: me.color_attributes.render_color_index=me.color_attributes.active_color_index
+except Exception: pass
+# Kontrolle: Einfluesse je Punkt, Materialien
+cnt=np.array([len([e for e in v.groups if e.weight>0]) for v in me.vertices])
+print('UR Netz Flamme: Punkte',len(me.vertices),'Flaechen',len(me.polygons),'Materialien',[m.name[:14] for m in me.materials],'Einfluesse max',int(cnt.max()),'Punkte >4:',int((cnt>4).sum()))
+bpy.ops.wm.save_as_mainfile(filepath=WORK+'flamme_unterrock.blend',compress=True); print('UR gespeichert')
