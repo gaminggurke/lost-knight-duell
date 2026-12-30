@@ -1,10 +1,10 @@
-# Export fuers Spiel (Kette: frost_basis -> frost_umbau -> frost_teile -> frost_rig -> frost_aermel -> frost_bogen -> frost_anim -> frost_ult -> frost_wippe ->
-# frost_unterleib -> hier; Kopie von flamme_export.py). Aufruf: blender -b -Y --python frost_export.py -- <work/frost> <ziel.glb> [maske.png]
+# Export fuers Spiel (Kette: frost_basis -> frost_umbau -> frost_teile -> frost_rig -> frost_aermel -> frost_bogen -> frost_anim -> frost_ult -> frost_wippe -> frost_unterleib -> frost_unterrock ->
+# hier; Kopie von flamme_export.py). Aufruf: blender -b -Y --python frost_export.py -- <work/frost> <ziel.glb> [maske.png]
 # (Ziel zuerst in /tmp/opencode, danach mit mv -f nach work/frost/frost.glb)
 import bpy,sys
 import numpy as np
 A_=sys.argv[sys.argv.index('--')+1:]; W,ZIEL=A_[:2]
-bpy.ops.wm.open_mainfile(filepath=W+'/frost_unterleib.blend') # Ult-Koerper (frost_ult.py, Punkt 2 aus frost_unterleib.py) und Brustknochen brustL/brustR (frost_wippe.py)
+bpy.ops.wm.open_mainfile(filepath=W+'/frost_unterrock.blend')  # frost_unterrock.py: Leggings unter dem Rock, Rock-Innenseite; darin auch Ult-Koerper (frost_ult.py, Punkt 2 aus frost_unterleib.py) und Brustknochen brustL/brustR (frost_wippe.py)
 # Hautglanz wie bei Daemonin und Flamme (dezent, auf allen Hautflaechen gleich): im ORM-Bild auf der Haut Rauheit 0,38 und kein Metall,
 # die Ult-Haut (Haut_Ult) ebenso 0,38, damit zwischen Kopf/Schultern/Beinen und dem Ult-Koerper kein Glanzunterschied entsteht.
 # Ihre Haut ist sehr hell (Gesicht ~0,92/0,79/0,77, r/g ~1,16): die Hautgrenzen der Flamme (r > 1,15 g) sind hier zu knapp, daher 1,07.
