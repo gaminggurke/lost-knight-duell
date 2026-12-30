@@ -1,11 +1,10 @@
 # Lost Knight – Duell
 
-Zweite Fassung von Lost Knight: 1 gegen 1, fünf Runden. Gleiche Karte und Ritterin wie im Original, ohne Zombies.
+Lost Knight: 1-4 Spieler
 
-Stand: Grundgerüst (Karte, Ritterin, Bewegung, Angriffe, Lebensleiste, Trainingsmodus).
 Online: Lobby mit Code (Steam) oder Direktverbindung, 2 bis 4 Spielerinnen. Zu zweit Best of 5, ab drei jede gegen jede: Wer besiegt ist, schaut zu (Linksklick wechselt), wer zuerst 3 Runden gewinnt, beendet das Spiel; danach Rangliste nach Kills.
 
-Credits (stehen auch im Spiel unter Einstellungen):
+Credits:
 - Musik: „Tempting Secrets“, „Clash Defiant“, „Five Armies“ von Kevin MacLeod (incompetech.com), CC BY 4.0
 - Geräusche: CC0, Einzelnachweise in Spiel/ton/QUELLEN.txt
 - 3D-Modelle von sketchfab.com, alle CC BY 4.0, für das Spiel verändert:
