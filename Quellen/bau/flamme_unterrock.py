@@ -274,11 +274,12 @@ for _ in range(60):
         if c_[j]<neu_[k]: neu_[k]=c_[j]; nn_[k]=nah[x[j]]
     if np.array_equal(neu_,weg): break
     weg,nah=neu_,nn_
-fo=np.where(hat,1.0,ss(1-weg/.04))
-O2=np.where(hat[:,None],OFF,OFF[nah]*fo[:,None]); O2=np.where(hat[:,None],O2,glaetten(O2,3))
+# Uebergang 8 cm und stark geglaettet (mit 4 cm gab es am unteren Po eine sichtbare Delle ueber dem Strumpfband)
+fo=np.where(hat,1.0,ss(1-weg/.08))
+O2=np.where(hat[:,None],OFF,OFF[nah]*fo[:,None]); O2=glaetten(O2,10,hat)
 Q=Q+O2; fb=ss((dQ+.05)/.04)
 ol=np.linalg.norm(OFF[hat],axis=1) if hat.any() else np.zeros(1)
-print('UR Anlegen an die alte Beinflaeche: Punkte',int(hat.sum()),'Verschiebung mm median %.2f max %.2f, Uebergang bis 4 cm: Punkte %d'%(np.median(ol)*1000,ol.max()*1000,int(((fo>0)&~hat).sum())))# b) unter Rock und Obi: aussen liegt das verbliebene Netz (Rock, Rumpf, ohne helle Reste). Fuer jeden Hautpunkt wird waagerecht von
+print('UR Anlegen an die alte Beinflaeche: Punkte',int(hat.sum()),'Verschiebung mm median %.2f max %.2f, Uebergang bis 8 cm: Punkte %d'%(np.median(ol)*1000,ol.max()*1000,int(((fo>0)&~hat).sum())))# b) unter Rock und Obi: aussen liegt das verbliebene Netz (Rock, Rumpf, ohne helle Reste). Fuer jeden Hautpunkt wird waagerecht von
 # aussen zur Hueftachse gestrahlt und die erste von aussen sichtbare Huelle mit Normale zur Hueftachse hin gesucht; liegt die Haut
 # ausserhalb, wird sie nur radial (in der XY-Ebene, Hoehe und Winkel bleiben) dahinter gezogen: 6 mm hinter Rock, 3,3 mm hinter Rumpf/Obi.
 # Die noetige Tiefe wird weich verteilt, damit keine Dellen oder Kanten entstehen; am Strumpfband feste Punkte bleiben unveraendert.
