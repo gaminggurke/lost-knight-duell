@@ -11,7 +11,7 @@ var bereit := false
 var tasten := {}
 var schritte := {}
 var start := Vector3(10.5, 0.05, 50)
-var gegner_platz := Vector3(8, -0.09, 36)
+var gegner_platz := Vector3(8, -0.09, 41) # gut 9 m vor ihr: Treffer gut zu sehen
 var k_pos := Vector3.ZERO # Kamera gleitet zu ihrem Ziel
 var k_ziel := Vector3.ZERO
 var blitz_t := 0.0
@@ -69,7 +69,7 @@ func um(winkel: float, abstand: float, hoehe: float, ziel_hoehe := 1.15) -> Arra
 func schulter() -> Array:
 	var v := vorn()
 	var r := v.cross(Vector3.UP) # ihre rechte Seite
-	var pos: Vector3 = s.global_position + Vector3.UP * (1.75 + s.modell.position.y) - r * 0.75 - v * 2.3
+	var pos: Vector3 = s.global_position + Vector3.UP * (1.7 + s.modell.position.y) + r * 0.6 - v * 2.4 # ueber die rechte Schulter
 	return [pos, brust(p)]
 
 func _process(delta: float) -> bool:
@@ -115,7 +115,7 @@ func _process(delta: float) -> bool:
 	elif t < 4.6:
 		soll = schulter()
 	elif t < 7.1:
-		soll = [Vector3(8.5, 2.3, 41.0), s.global_position + Vector3.UP * 1.0]
+		soll = [Vector3(8.5, 2.6, 57.0), s.global_position + Vector3.UP * 1.0] # von hinten oben, die Uebungsgegnerin im Hintergrund
 	elif t < 12.6:
 		soll = um(PI * 0.62, 4.8, 0.5, 1.2)
 	elif not schritte.has("q") or (s.ult_zeit > 0.0 and s.ult_zeit < 2.5):
@@ -137,7 +137,7 @@ func _process(delta: float) -> bool:
 	cam.global_position = k_pos
 	if k_pos.distance_to(k_ziel) > 0.05:
 		cam.look_at(k_ziel, Vector3.UP)
-	if t > 27.0:
+	if t > 25.0:
 		print("T: fertig, Gegnerin Leben %d, Zustand '%s'" % [p.leben, p.zustand_fx.phase])
 		return true
 	return false
@@ -158,6 +158,11 @@ func run() -> void:
 	p.set_physics_process(false)
 	await warte(1.5)
 	s = m.get_node("Spielerin")
+	# Steuerungshinweis oben (main.gd _hinweis) fuers Video ausblenden, Text ins Log
+	for l: Label in m.find_children("*", "Label", true, false):
+		if l.text.begins_with("W A S D"):
+			print("T: Hinweis: ", l.text.replace("\n", " / "))
+			l.visible = false
 	p.global_position = gegner_platz
 	p.modell.rotation.y = 0.0 # schaut zur Schuetzin (+z)
 	p.schutz = 0.0

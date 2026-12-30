@@ -255,7 +255,13 @@ func _hinweis() -> void:
 	var c := CanvasLayer.new()
 	add_child(c)
 	var t := Label.new()
-	t.text = "W A S D  laufen    Shift  schnell    Leertaste  springen, halten: fliegen    Linksklick  Angriff    Rechtsklick  Schild    E  besondere Attacke    Q  Ult (5 Orbs deiner Farbe)    X  Fähigkeit (200 Hieb-Schaden)    F  Adler rekrutieren    Y  Adler    Esc  Maus frei    F11  Vollbild"
+	# zwei Zeilen, sonst ist der Text auf schmaleren Bildschirmen abgeschnitten
+	if $Spielerin.bogen:
+		# Bogenschuetzinnen (PLAN_BOGEN.md): Linksklick spannt, Rechtsklick zielt, E = Dash, X = Eis- bzw. Feuerpfeil
+		var x_name := "Eispfeil" if String(SPIELERIN.FIGUREN[$Spielerin.art].get("x", "")) == "eis" else "Feuerpfeil"
+		t.text = "W A S D  laufen    Shift  schnell    Leertaste  springen, halten: fliegen    Linksklick halten  spannen, loslassen: Schuss    Rechtsklick  zielen    E  Dash\nQ  Ult (5 Orbs deiner Farbe abschießen)    X  %s (200 Pfeil-Schaden)    F  Adler rekrutieren    Y  Adler    Esc  Maus frei    F11  Vollbild" % x_name
+	else:
+		t.text = "W A S D  laufen    Shift  schnell    Leertaste  springen, halten: fliegen    Linksklick  Angriff    Rechtsklick  Schild    E  besondere Attacke\nQ  Ult (5 Orbs deiner Farbe)    X  Fähigkeit (200 Hieb-Schaden)    F  Adler rekrutieren    Y  Adler    Esc  Maus frei    F11  Vollbild"
 	t.position = Vector2(20, 14)
 	t.add_theme_font_size_override("font_size", 18)
 	t.add_theme_color_override("font_outline_color", Color.BLACK)
