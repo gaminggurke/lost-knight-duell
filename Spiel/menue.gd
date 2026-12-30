@@ -157,7 +157,7 @@ func _regler_bauen() -> void:
 	var q := _label(15, Color(0.70, 0.70, 0.74))
 	q.reparent(regler)
 	q.add_theme_font_override("font", ThemeDB.fallback_font)
-	q.text = "Musik: \"Tempting Secrets\", \"Clash Defiant\", \"Five Armies\" von Kevin MacLeod (incompetech.com),\nLizenz: Creative Commons BY 4.0. Geräusche: CC0, siehe ton/QUELLEN.txt\nRitterin: \"Angel Paladin\" von Sara Yilmaz (sketchfab.com/sarayilmaz65), CC BY 4.0, verändert\nFrostschützin: \"Blue-Haired Qilin Archer - Image to 3D\" von Jara Ahmed (sketchfab.com/jaraahmed), CC BY 4.0, stark verändert"
+	q.text = "Musik: \"Tempting Secrets\", \"Clash Defiant\", \"Five Armies\" von Kevin MacLeod (incompetech.com),\nLizenz: Creative Commons BY 4.0. Geräusche: CC0, siehe ton/QUELLEN.txt\n3D-Modelle von sketchfab.com (Profil in Klammern), Lizenz CC BY 4.0, für das Spiel verändert:\nRitterin: \"Angel Paladin\" von Sara Yilmaz (sarayilmaz65)\nDämonin: \"Demon Lord Queen - Image to STL - Snapshapy\" von Ines Hart (ineshart)\nFrostschützin: \"Blue-Haired Qilin Archer - Image to 3D\" von Jara Ahmed (jaraahmed), stark verändert\nFlammenschützin: \"Shrine Maiden Archer - Image to 3D - Snapshapy\" von Yara Visser (yaravisser)\nAdler: \"Golden_eagle_rigged_flying\" von iRahulRajput (rt699448).  Schild: \"Schild\" von eucocker (eucocker)\nKarte Whitechapel: \"Whitechapel city\" von munwar3d (munwar3d)"
 
 func _einstellungen_zeigen() -> void:
 	var vorher := zustand

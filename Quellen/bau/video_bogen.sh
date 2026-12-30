@@ -4,7 +4,7 @@ set -u
 D=/var/home/cornichon/Downloads/lost-knight-duell
 F=${1:-flamme}; N=${2:-${F}_video}
 mkdir -p /tmp/opencode/vid; rm -rf /tmp/opencode/vid/$N.avi /tmp/opencode/vid/$N
-if pgrep -af "steam_app|LostKnight" | grep -v pgrep | grep -v "gh release" >/dev/null; then echo SPIEL_LAEUFT; exit 1; fi
+if pgrep -af "steam_app|LostKnight" | grep -v -E "pgrep|gh release|zip -q" >/dev/null; then echo SPIEL_LAEUFT; exit 1; fi
 cd $D/Spiel
 flock /tmp/opencode/gpu.lock timeout 600 gamescope --backend headless -W 1280 -H 720 -r 60 -- flatpak run --env=DISABLE_GAMESCOPE_WSI=1 --unset-env=GAMESCOPE_WAYLAND_DISPLAY --filesystem=$D --filesystem=/tmp/opencode org.godotengine.Godot --display-driver x11 --resolution 1280x720 --path . --write-movie /tmp/opencode/vid/$N.avi --fixed-fps 30 -s ../Quellen/bau/test_video_bogen.gd -- $F > /tmp/opencode/vid/$N.log 2>&1
 grep -E "^T:|SCRIPT|ERROR" /tmp/opencode/vid/$N.log | grep -v "still in use" | sort | uniq -c | sort -rn | head -8

@@ -3,7 +3,7 @@ set -u
 D=/var/home/cornichon/Downloads/lost-knight-duell
 F=$1; N=$2; L=$3; X="${4:-} ${5:-}"
 O=/tmp/opencode/fo/$N; rm -rf $O; mkdir -p $O
-if pgrep -af "steam_app|LostKnight" | grep -v pgrep >/dev/null; then echo SPIEL_LAEUFT; exit 1; fi
+if pgrep -af "steam_app|LostKnight" | grep -v -E "pgrep|gh release|zip -q" >/dev/null; then echo SPIEL_LAEUFT; exit 1; fi
 cd $D/Spiel
 timeout 300 gamescope --backend headless -W 1280 -H 720 -r 60 -- flatpak run --env=DISABLE_GAMESCOPE_WSI=1 --unset-env=GAMESCOPE_WAYLAND_DISPLAY --filesystem=$D --filesystem=/tmp/opencode org.godotengine.Godot --display-driver x11 --resolution 1280x720 --path . -s ../Quellen/bau/test_nah.gd -- $F $O $L $X 2>&1 | grep -E "^T:|SCRIPT|ERROR" | grep -v "still in use" | head -8
 cd $O && python3 - <<'PY'
