@@ -45,6 +45,7 @@ const UMHANG := preload("res://umhang.gd")
 const FARBE := preload("res://farbe.gd")
 const BOGEN := preload("res://bogen.gd")
 const BOGEN_ULT := preload("res://bogen_ult.gd")
+const ULT_SCHWENK := -2.27 # Goldpfeil: so weit schwenkt die Kamera beim Aufladen herum (130 Grad, an ihre linke Seite schraeg vorn: Bogen, Pfeil und Staub)
 const ZUSTAND := preload("res://zustand.gd")
 # Bogenschuetzinnen (PLAN_BOGEN.md 4.2): E = Dash
 const DASH_WEITE := 5.5
@@ -177,6 +178,7 @@ var kamera_yaw := 0.0
 var kamera_pitch := -0.15
 var ult_hub := 0.0 # Ult mit Bannkreis beim Gegner: Kamera etwas hoeher, damit man ueber sie hinweg den Kreis sieht
 var schulter := 0.0 # Power-up: Kamera rueckt ueber die rechte Schulter, damit man die Lichtstaebe fliegen sieht
+var ult_seite := 0.0 # Goldpfeil: Kamera schwenkt beim Aufladen zur Seite (0 = hinter ihr, 1 = an ihrer linken Seite)
 var angriff_zeit := 0.0
 var naechster_angriff := 1
 var hieb: Dictionary = HIEBE[0]
@@ -1224,6 +1226,17 @@ func _power_ende() -> void:
 	_melde("x_ende")
 
 ## Zielpunkt der Kamera: worauf die Bildmitte zeigt (Wand oder weit weg)
+## Kamera fuer Zielen und Blick: [Ort, Richtung]. Beim Goldpfeil schwenkt die Kamera zum Aufladen zur Seite (ult_seite);
+## gezielt und geschaut wird trotzdem, als stuende sie hinter ihr, sonst dreht sich die Figur mit der Kamera mit.
+func kamera_strahl() -> Array:
+	var kp := kamera.global_position
+	var kv := -kamera.global_basis.z
+	if ult_seite > 0.0:
+		var w := -ULT_SCHWENK * smoothstep(0.0, 1.0, ult_seite)
+		kp = arm.global_position + (kp - arm.global_position).rotated(Vector3.UP, w)
+		kv = kv.rotated(Vector3.UP, w)
+	return [kp, kv]
+
 func _kamera_ziel() -> Vector3:
 	var kp := kamera.global_position
 	var kv := -kamera.global_basis.z
@@ -2693,7 +2706,14 @@ func _process(delta: float) -> void:
 		kamera_pitch = lerpf(kamera_pitch, -1.1, 1.0 - exp(-2.5 * delta))
 	# Kurzer Kamerastoss im Moment des Treffers
 	wucht = maxf(0.0, wucht - delta * 6.0)
-	arm.rotation = Vector3(kamera_pitch - 0.012 * wucht * wucht, kamera_yaw, 0.008 * wucht * wucht)
+	# Goldpfeil: waehrend der Staub in den Pfeil stroemt, schwenkt die Kamera zur Seite (man sieht das Aufladen),
+	# zum Zielen (zielt_jetzt, 0,3 s vor ZIELEN) wieder hinter sie ueber die Schulter
+	var seite_soll := 1.0 if bu and not bu_zielt and bogen_ult.schuss_zeit < 0.0 and ult_zeit > BOGEN_ULT.STAUB - 0.1 else 0.0
+	ult_seite = move_toward(ult_seite, seite_soll, delta / (0.6 if seite_soll > ult_seite else 0.4))
+	var sw := smoothstep(0.0, 1.0, ult_seite)
+	arm.rotation = Vector3(lerpf(kamera_pitch, -0.10, sw) - 0.012 * wucht * wucht, kamera_yaw + ULT_SCHWENK * sw, 0.008 * wucht * wucht)
+	if not abgestuerzt:
+		arm.global_position.y -= 0.28 * sw # seitlich auf Hoehe von Brust und Pfeil
 	# Bei der Ult geht die Kamera zurueck, damit man den ganzen Kreis sieht
 	var in_ult := ult_zeit > 0.25 and ult_zeit < 5.4 and not bu
 	# Bei der Verwandlung und beim Anlegen der Ruestung geht sie nah heran
@@ -2704,6 +2724,7 @@ func _process(delta: float) -> void:
 		laenge = zoom - 0.6
 	if zielt:
 		laenge = maxf(1.5, laenge - 1.4)
+	laenge = lerpf(laenge, 2.4, sw) # seitlich nah heran
 	arm.spring_length = lerpf(arm.spring_length, laenge, 1.0 - exp(-(3.0 if ult_zeit > 0.0 and not bu_zielt else (9.0 if zielt else 5.0)) * delta))
 	var im_stoss := spezial_zeit > SPEZIAL.STOSS and spezial_zeit < SPEZIAL.STOSS_ENDE
 	var fov_soll: float = 84.0 if im_stoss else (56.0 if nah else 76.0) if in_ult else (58.0 if spezial_zeit > 0.25 and spezial_zeit < SPEZIAL.STOSS else 65.0)
@@ -2711,6 +2732,7 @@ func _process(delta: float) -> void:
 		fov_soll = 58.0
 	if zielt:
 		fov_soll = 48.0 # engerer Blick
+	fov_soll = lerpf(fov_soll, 50.0, sw)
 	kamera.fov = lerpf(kamera.fov, fov_soll, 1.0 - exp(-(16.0 if im_stoss else (10.0 if zielt else 7.0)) * delta))
 	# Steht die Kamera wegen einer Wand zu nah, wird die Figur kurz ausgeblendet
 	modell.visible = arm.get_hit_length() > 0.75 or im_finisher

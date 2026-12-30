@@ -174,6 +174,8 @@ func _goldring(b: Vector2, u: Node) -> void:
 		flaeche.draw_circle(m, 1.4, gold)
 		return
 	if t < u.ZIELEN:
+		if spielerin.ult_seite > 0.3:
+			return # Kamera seitlich beim Aufladen: der Ring laege mitten auf ihr
 		var k := clampf((t - u.STAUB) / (u.STAUB_ENDE - u.STAUB), 0.0, 1.0)
 		flaeche.draw_arc(m, 34.0, 0.0, TAU, 56, Color(gold, 0.18), 2.5, true)
 		flaeche.draw_arc(m, 34.0, -PI * 0.5, -PI * 0.5 + TAU * k, 56, schatten, 6.0, true)

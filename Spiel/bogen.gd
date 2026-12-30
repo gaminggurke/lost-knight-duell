@@ -420,8 +420,9 @@ func blick_richtung() -> Vector3:
 
 ## Worauf die Bildmitte zeigt: Karte oder Kaempferin (ohne sie selbst)
 func _kamera_ziel() -> Vector3:
-	var kp: Vector3 = s.kamera.global_position
-	var kv: Vector3 = -s.kamera.global_basis.z
+	var ks: Array = s.kamera_strahl() # beim Goldpfeil ohne den seitlichen Kameraschwenk
+	var kp: Vector3 = ks[0]
+	var kv: Vector3 = ks[1]
 	var q := PhysicsRayQueryParameters3D.create(kp + kv * 0.4, kp + kv * 140.0, 1 | 2)
 	q.exclude = [s.get_rid()]
 	var h := s.get_world_3d().direct_space_state.intersect_ray(q)

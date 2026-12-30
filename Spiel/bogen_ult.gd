@@ -273,8 +273,9 @@ func _einrasten_pruefen() -> void:
 		von = bogen_p
 		vor = (s.bogen.ziel - von).normalized()
 	else:
-		von = s.kamera.global_position
-		vor = -s.kamera.global_basis.z.normalized()
+		var ks: Array = s.kamera_strahl()
+		von = ks[0]
+		vor = (ks[1] as Vector3).normalized()
 	var beste: Node3D = null
 	var bester := INF
 	for g in s.gegner_liste():
