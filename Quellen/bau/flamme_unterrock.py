@@ -157,10 +157,11 @@ for s,li in (('R',K['beinR']),('L',K['beinL'])):
     print('UR alte Beinflaeche',s,'Flaechen',len(k0),'sichtbar oder Band',len(k))
     bmB=bmesh.new(); bmB.from_mesh(me); bmesh.ops.delete(bmB,geom=[f for f in bmB.faces if f.index not in set(k.tolist())],context='FACES'); BVB[s]=BVHTree.FromBMesh(bmB); bmB.free()
 
+hell=(fcol.min(1)>.45)&~haut&~rot&np.isin(lab,[K['rock'],K['rumpf']])&(fc[:,2]>.84)&(fc[:,2]<1.0)&(hz<.2)&~boden&~weg_r&~weg_b
+print('UR helle Reste weg',int(hell.sum()),'Teile',{L[x]:int((lab[hell]==x).sum()) for x in np.unique(lab[hell])})
 if '--debug' in sys.argv:
-    # Diagnose: nichts loeschen, wegfallende Flaechen nach Grund einfaerben (gruen Boden, blau Rumpf, magenta Bein) und als /tmp/opencode/ur_debug.blend speichern
+    # Diagnose: nichts loeschen, wegfallende Flaechen nach Grund einfaerben (gruen Boden, blau Rumpf, magenta Bein, gelb helle Reste) und als /tmp/opencode/ur_debug.blend speichern
     bmD=bmesh.new(); bmD.from_mesh(me); bmD.faces.ensure_lookup_table()
-    hell=(fcol.min(1)>.45)&~haut&~rot&np.isin(lab,[K['rock'],K['rumpf'],K['beinR'],K['beinL']])&(fc[:,2]>.84)&(fc[:,2]<1.0)&(hz<.2)&~boden&~weg_r&~weg_b
     kh_=np.nonzero(hell)[0]; print('UR DEBUG helle Reste',len(kh_),'Teile',{L[x]:int((lab[kh_]==x).sum()) for x in np.unique(lab[kh_])},'tief cm',np.round(np.percentile(tief[kh_]*100,[5,25,50,75,95]),1).tolist() if len(kh_) else '-')
     for nm_,col_ in (('_dbg_boden',(0,1,0,1)),('_dbg_rumpf',(0,.3,1,1)),('_dbg_bein',(1,0,1,1)),('_dbg_hell',(1,.9,0,1))):
         m_=bpy.data.materials.new(nm_); m_.diffuse_color=col_; m_.use_nodes=True; [x for x in m_.node_tree.nodes if x.type=='BSDF_PRINCIPLED'][0].inputs['Base Color'].default_value=col_; me.materials.append(m_)
@@ -186,7 +187,7 @@ if '--debug' in sys.argv:
 bm=bmesh.new(); bm.from_mesh(me); bm.faces.ensure_lookup_table(); bm.verts.ensure_lookup_table()
 ll=bm.faces.layers.int['lab']; dl=bm.verts.layers.deform.active; uvl=bm.loops.layers.uv.active
 lw=bm.faces.layers.int.new('_weg')
-for f in bm.faces: f[lw]=1 if (weg_r[f.index] or boden[f.index]) else 0
+for f in bm.faces: f[lw]=1 if (weg_r[f.index] or boden[f.index] or hell[f.index]) else 0
 for s in 'RL':
     e=EB[s]; li=K['bein'+s]; fs=[]
     for f in bm.faces:
@@ -277,57 +278,67 @@ fo=np.where(hat,1.0,ss(1-weg/.04))
 O2=np.where(hat[:,None],OFF,OFF[nah]*fo[:,None]); O2=np.where(hat[:,None],O2,glaetten(O2,3))
 Q=Q+O2; fb=ss((dQ+.05)/.04)
 ol=np.linalg.norm(OFF[hat],axis=1) if hat.any() else np.zeros(1)
-print('UR Anlegen an die alte Beinflaeche: Punkte',int(hat.sum()),'Verschiebung mm median %.2f max %.2f, Uebergang bis 4 cm: Punkte %d'%(np.median(ol)*1000,ol.max()*1000,int(((fo>0)&~hat).sum())))# b) unter Rock und Obi: aussen liegt das verbliebene Netz (Rock, Rumpf); Abstand mindestens 6 mm zum Rock, 3 mm zum Rest. Liegt die neue Haut
-# ausserhalb einer von aussen sichtbaren Flaeche (Rock, Rockbund), wird sie dahinter gezogen.
-huelle=[f for f in bm.faces if f[ll] in (K['rock'],K['rumpf']) and f.calc_center_median().z>.85 and f.calc_center_median().z<1.15]
-hc_=np.array([f.calc_center_median()[:] for f in huelle]); hr_=np.stack([hc_[:,0]-cx,hc_[:,1]-cy,np.zeros(len(hc_))],1); hr_/=np.maximum(np.linalg.norm(hr_,axis=1),1e-6)[:,None]
-hn_=np.array([f.normal[:] for f in huelle])
-# Sichtbarkeit der verbliebenen Huelle von aussen (gleiche Strahlen wie oben, gegen das verbliebene Netz ohne Haare)
+print('UR Anlegen an die alte Beinflaeche: Punkte',int(hat.sum()),'Verschiebung mm median %.2f max %.2f, Uebergang bis 4 cm: Punkte %d'%(np.median(ol)*1000,ol.max()*1000,int(((fo>0)&~hat).sum())))# b) unter Rock und Obi: aussen liegt das verbliebene Netz (Rock, Rumpf, ohne helle Reste). Fuer jeden Hautpunkt wird waagerecht von
+# aussen zur Hueftachse gestrahlt und die erste von aussen sichtbare Huelle mit Normale zur Hueftachse hin gesucht; liegt die Haut
+# ausserhalb, wird sie nur radial (in der XY-Ebene, Hoehe und Winkel bleiben) dahinter gezogen: 6 mm hinter Rock, 3,3 mm hinter Rumpf/Obi.
+# Die noetige Tiefe wird weich verteilt, damit keine Dellen oder Kanten entstehen; am Strumpfband feste Punkte bleiben unveraendert.
 bm.verts.index_update(); bm.faces.index_update(); bm.faces.ensure_lookup_table()
 VB_=[v.co[:] for v in bm.verts]; FB_=[f for f in bm.faces if f[ll]!=K['haare']]
-bvhR_=BVHTree.FromPolygons(VB_,[[v.index for v in f.verts] for f in FB_]); hsicht=np.zeros(len(huelle),bool)
+bvhR_=BVHTree.FromPolygons(VB_,[[v.index for v in f.verts] for f in FB_])
+huelle=[f for f in bm.faces if f[ll] in (K['rock'],K['rumpf']) and f.calc_center_median().z>.85 and f.calc_center_median().z<1.15]
+hsicht=np.zeros(len(huelle),bool)
 for k,f in enumerate(huelle):
-    c=Vector(hc_[k]); r0=hr_[k]
+    c=f.calc_center_median(); r0=np.array([c[0]-cx,c[1]-cy,0.0]); rr=math.hypot(r0[0],r0[1])
+    if rr<1e-6: continue
+    r0/=rr; nrm=np.array(f.normal[:])
     for al in (-60,-30,0,30,60):
         ca,sa=math.cos(math.radians(al)),math.sin(math.radians(al)); hx,hy=r0[0]*ca-r0[1]*sa,r0[0]*sa+r0[1]*ca
         for be in (-10,15,40):
             cb,sb=math.cos(math.radians(be)),math.sin(math.radians(be)); d=Vector((hx*cb,hy*cb,sb))
-            if d.dot(Vector(hn_[k]))<=.05: continue
+            if d.dot(Vector(nrm))<=.05: continue
             h=bvhR_.ray_cast(c+d*.6,-d,.62)
-            if h[0] is not None and (h[0]-c).length<.003: hsicht[k]=True; break
+            if h[0] is not None and (h[0]-c).length<.002: hsicht[k]=True; break
         if hsicht[k]: break
 bmH=bmesh.new(); vm={}
 for k,f in enumerate(huelle):
+    if not hsicht[k]: continue
     vs=[]
     for v in f.verts:
         if v not in vm: vm[v]=bmH.verts.new(v.co)
         vs.append(vm[v])
-    try: g=bmH.faces.new(vs); g.material_index=(0 if f[ll]==K['rock'] else 1)+(2 if hsicht[k] else 0)
+    try: g=bmH.faces.new(vs); g.material_index=(0 if f[ll]==K['rock'] else 1)
     except ValueError: pass
 bmH.faces.ensure_lookup_table(); bmH.normal_update(); bvhH=BVHTree.FromBMesh(bmH); HM=np.array([g.material_index for g in bmH.faces]); HN=np.array([g.normal[:] for g in bmH.faces])
-print('UR Huelle ueber der neuen Haut: Flaechen',len(huelle),'von aussen sichtbar',int(hsicht.sum()))
-def dehnen(F,r):
-    for _ in range(r): F=np.array([max(F[k],F[x].max()) if len(x) else F[k] for k,x in enumerate(nb)])
-    return F
-wfrei=1-np.clip(glaetten(hat.astype(float)[:,None],4)[:,0]*1.5,0,1); wfrei[hat]=0
-for durchgang in range(10):
-    push=np.zeros(len(vi)); nraus=0
-    for k in np.nonzero((Q[:,2]>.86)&~hat)[0]:
-        p=Vector(Q[k]); nn=Vector(NQ[k]); h=bvhH.ray_cast(p,nn,.03)
-        if h[0] is not None:
-            mind=.006 if HM[h[2]]%2==0 else .003
-            if h[3]<mind: push[k]=mind-h[3]
-        hi=bvhH.ray_cast(p,-nn,.03) # neue Haut ausserhalb einer sichtbaren Flaeche?
-        if hi[0] is not None and HM[hi[2]]>=2 and HN[hi[2]]@NQ[k]>0: push[k]=max(push[k],hi[3]+(.006 if HM[hi[2]]%2==0 else .003)); nraus+=1
-    if not push.any(): break
-    # weiche Huelle ueber den noetigen Verschiebungen (keine Dellen, die den Falten von Rock und Obi folgen): erst aufweiten und glaetten,
-    # dann nach aussen weich abklingen lassen (einige cm); nie weniger als noetig
-    ps=dehnen(push,3)
-    for _ in range(6): ps=glaetten(ps[:,None],1)[:,0]
-    ps=np.maximum(push,ps); pe=ps.copy()
-    for _ in range(60): pe=np.maximum(ps,.98*glaetten(pe[:,None],1)[:,0])
-    p2=pe*wfrei; Q=Q-NQ*p2[:,None]
-    print('UR Abstand zu Rock/Obi, Durchgang',durchgang,': Punkte',int((push>0).sum()),'davon ausserhalb',nraus,'max %.1f mm'%(push.max()*1000),'weich verschoben',int((p2>1e-4).sum()))
+print('UR Huelle ueber der neuen Haut: Flaechen',len(bmH.faces),'von',len(huelle),'sichtbar',int(hsicht.sum()))
+def deckel(dxy,z):
+    o=Vector((cx+dxy[0]*.50,cy+dxy[1]*.50,z)); dv=Vector((dxy[0],dxy[1],0))
+    for _ in range(12):
+        h=bvhH.ray_cast(o,-dv,.90)
+        if h[0] is None: return None
+        hp=h[0]; R=math.hypot(hp.x-cx,hp.y-cy)
+        if (hp.x-cx)*dxy[0]+(hp.y-cy)*dxy[1]<.03: return None
+        n=HN[h[2]]
+        if n[0]*dxy[0]+n[1]*dxy[1]>.35 and abs(n[2])<.85:
+            if z<1.0 and R<.14: return None
+            return R,int(HM[h[2]])
+        o=hp-dv*1e-4
+    return None
+rq=np.hypot(Q[:,0]-cx,Q[:,1]-cy); aq=np.arctan2(Q[:,0]-cx,-(Q[:,1]-cy))
+t_raw=np.zeros(len(vi))
+for k in range(len(vi)):
+    if Q[k,2]<.80 or Q[k,2]>1.14 or hat[k]: continue
+    c=deckel((math.sin(aq[k]),-math.cos(aq[k])),Q[k,2])
+    if c is None: continue
+    R,kd=c; m=.006 if kd==0 else .0033
+    t_raw[k]=max(0.0,rq[k]-(R-m))
+t=np.where(hat,0.0,t_raw)
+for _ in range(24):
+    g=np.array([t[x].mean() if len(x) else t[k] for k,x in enumerate(nb)])
+    t=np.where(hat,0.0,np.maximum(t_raw,.5*t+.5*g))
+mr=(~hat)&(Q[:,2]>.84)&(Q[:,2]<.99)
+print('UR Unter Rock/Obi: roh >0',int((t_raw>0).sum()),'max %.1f mm'%(t_raw.max()*1000),'weich >0',int((t>0).sum()),'max %.1f mm'%(t.max()*1000),'Ruecken p50/95/max',np.round(np.percentile(t[mr&(Q[:,1]>0)]*1000,[50,95,100]),1).tolist(),'vorn',np.round(np.percentile(t[mr&(Q[:,1]<=0)]*1000,[50,95,100]),1).tolist(),'Taille max %.1f mm'%(t[(~hat)&(Q[:,2]>=1.0)].max()*1000))
+fac=np.where(rq>1e-9,np.clip((rq-t)/np.maximum(rq,1e-9),0,1),1.0)
+Q[:,0]=cx+(Q[:,0]-cx)*fac; Q[:,1]=cy+(Q[:,1]-cy)*fac
 # ---------------------------------------------------------------- 7. Gewichte: Ult; am Band und unter dem Obi weich in die des Netzes
 for g in gu:
     if g not in fl.vertex_groups: fl.vertex_groups.new(name=g)
