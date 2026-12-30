@@ -61,7 +61,7 @@ func run() -> void:
 	var K = load("res://karten.gd")
 	K.fest = "whitechapel"
 	var SP = load("res://spielerin.gd")
-	SP.figur = "ritterin" if nur_puppe else "frost"
+	SP.figur = "ritterin" if nur_puppe else ("flamme" if OS.get_cmdline_user_args().has("flamme") else "frost")
 	SP.gegner_figur = "flamme" if nur_puppe else "ritterin"
 	change_scene_to_file("res://main.tscn")
 	await warte(0.5)

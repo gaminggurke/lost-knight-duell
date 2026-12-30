@@ -2,6 +2,10 @@ extends SkeletonModifier3D
 ## Umhang der Daemonenkoenigin (die zwei Armteile): echte Stoffberechnung (Vorlage: Quellen/bau/daemon_tuch.py).
 ## Gerechnet wird relativ zur Figur in zwei Hintergrund-Aufgaben, das Ergebnis erscheint einen Physikschritt spaeter.
 ## Ihr Rock (Ketten rock*) laeuft wie bei der Ritterin ueber die Federphysik in spielerin.gd.
+## Aermel der Bogenschuetzinnen (stoff_daten.gd): gleiche Rechnung, aber jede Spalte haengt an ihrem Knochen (Ober- bzw.
+## Unterarm), der Stoff haengt wie im Modell nach unten (mit dem Koerper gedreht, nicht mit dem Arm) und weht im Flug
+## (Fluegel offen) nach hinten wie ein Fluegel.
+const DATEN := preload("res://stoff_daten.gd")
 
 const CU := 8 # Stoffpunkte je Umhanghaelfte quer
 const CV := 10 # und abwaerts
@@ -48,6 +52,13 @@ class Tuchnetz extends RefCounted:
 	var kapsel_b := PackedVector3Array()
 	var kapsel_r := PackedFloat32Array()
 	var dauer := 0
+	# Aermel
+	var aermel := false
+	var laengen := PackedFloat32Array() # je Spalte bis zum Saum (Umhang: ueberall LAENGE)
+	var richtungen := PackedVector3Array() # Haengerichtung je Spalte in der Ruhelage (Modellraum)
+	var halt_namen := PackedStringArray() # Halteknochen je Spalte
+	var halt_spalten: Array[Transform3D] = [] # dessen Bewegung gegen die Ruhelage
+	var koerper_basis := Basis() # Drehung der Figur (Welt)
 
 	func _regel(a: int, b: int, k: float, l: float, h: float) -> void:
 		if not ok[a] or not ok[b]:
@@ -114,6 +125,18 @@ class Tuchnetz extends RefCounted:
 		var so := maxf(sin(om), 0.0001)
 		for i in nu:
 			var s := float(i) / (nu - 1)
+			if aermel:
+				# Aermel: in Ruhe nach unten wie im Modell, offen (Flug) unter dem ausgestreckten Arm nach unten und hinten (Fluegel)
+				var oa := halt_spalten[i] * oben[i]
+				fest.append(oa)
+				var hh := (koerper_basis * richtungen[i]).normalized()
+				var dd := (koerper_basis * Vector3(vz * (0.08 + 0.10 * s), -0.80, -0.55)).normalized()
+				var rr := (dd * auf + hh * (1.0 - auf)) * laengen[i]
+				for j in nv:
+					var w := float(j) / (nv - 1)
+					ziel[i * nv + j] = oa + rr * w
+					zug[i * nv + j] = auf * 2.2 * (1.0 - 0.5 * w) + (1.0 - auf) * 0.9 * (1.0 - 0.75 * w)
+				continue
 			var o := halt * oben[i]
 			fest.append(o)
 			var d := ((d0 * sin((1.0 - s) * om) + d1 * sin(s * om)) / so).normalized()
@@ -203,27 +226,39 @@ var tempo := Vector3.ZERO
 var boe := 0.3
 var erster := true
 var kosten := 0 # Mikrosekunden im Hauptprogramm (nur fuer Messungen)
+var aermel_kapseln: Array = [] # Aermel: Kapseln aus stoff_daten.gd ("<S>" = Seite)
 
 func einrichten(k: CharacterBody3D, s: Skeleton3D) -> void:
 	koerper = k
 	s.add_child(self)
+	var cfg: Dictionary = DATEN.AERMEL.get(k.art, {})
+	aermel_kapseln = cfg.get("kapseln", [])
 	for n in ["root", "hips", "chest", "neck", "thighR", "shinR", "footR", "thighL", "shinL", "footL", "upperarmR", "forearmR", "handR", "upperarmL", "forearmL", "handL", "wingR1", "wingR2", "wingL1", "wingL2"]:
 		ids[n] = s.find_bone(n)
 		ruhe_um[n] = s.get_bone_global_rest(ids[n]).affine_inverse()
 	for q in ["R", "L"]:
 		var t := Tuchnetz.new()
-		t.nu = CU
-		t.nv = CV
+		var c: Dictionary = cfg.get(q, {})
+		t.aermel = not c.is_empty()
+		t.nu = int(c.get("CU", CU))
+		t.nv = int(c.get("CV", CV))
 		t.vz = -1.0 if q == "R" else 1.0
-		t.oben = PackedVector3Array(OBEN[q])
-		for i in CU:
-			for j in CV:
+		t.oben = PackedVector3Array(c.oben if t.aermel else OBEN[q])
+		for i in t.nu:
+			t.laengen.append(float(c.laenge[i]) if t.aermel else LAENGE)
+			if t.aermel:
+				t.richtungen.append(c.richtung[i])
+				t.halt_namen.append(c.halt[i])
+				t.halt_spalten.append(Transform3D())
+		for i in t.nu:
+			for j in t.nv:
 				_punkt(t, s, "wing%s%d_%d" % [q, i, j])
 		_fertig(t, s, 1.0, 0.35)
-		for i in CU: # Anfang: haengt gefaltet herunter
-			for j in CV:
-				var w := float(j) / (CV - 1)
-				t.p[i * CV + j] = t.oben[i] + Vector3(t.vz * 0.16, -LAENGE * 0.97, -(0.10 + (0.05 if i % 2 == 0 else -0.05))) * w
+		if not t.aermel:
+			for i in CU: # Anfang: haengt gefaltet herunter
+				for j in CV:
+					var w := float(j) / (CV - 1)
+					t.p[i * CV + j] = t.oben[i] + Vector3(t.vz * 0.16, -LAENGE * 0.97, -(0.10 + (0.05 if i % 2 == 0 else -0.05))) * w
 		t.normalen()
 
 func _punkt(t: Tuchnetz, s: Skeleton3D, n: String) -> void:
@@ -265,7 +300,7 @@ func _process_modification_with_delta(delta: float) -> void:
 	var lage := {}
 	for n in ids:
 		lage[n] = welt * s.get_bone_global_pose(ids[n])
-	for n in ["upperarmR", "upperarmL", "wingR1", "wingL1"]:
+	for n in ["upperarmR", "upperarmL", "forearmR", "forearmL", "wingR1", "wingL1"]:
 		bew[n] = lage[n] * ruhe_um[n]
 	if erster: # Ruhelage in die Welt drehen
 		for t in netze:
@@ -298,6 +333,10 @@ func _process_modification_with_delta(delta: float) -> void:
 			t.boden = boden
 			var q := "R" if t.vz < 0.0 else "L"
 			t.halt = bew["upperarm" + q]
+			if t.aermel:
+				for i in t.nu:
+					t.halt_spalten[i] = bew[t.halt_namen[i]]
+				t.koerper_basis = (lage["root"] as Transform3D).basis.orthonormalized()
 			var f: Basis = bew["wing%s1" % q].basis
 			var g := f.x.length()
 			t.fl = f.scaled(Vector3.ONE / g)
@@ -310,7 +349,8 @@ func _process_modification_with_delta(delta: float) -> void:
 		for t in netze:
 			var h: Transform3D = bew["upperarmR" if t.vz < 0.0 else "upperarmL"]
 			for i in t.nu:
-				var weg := h * t.oben[i] - t.fest_alt[i]
+				var hs: Transform3D = bew[t.halt_namen[i]] if t.aermel else h
+				var weg := hs * t.oben[i] - t.fest_alt[i]
 				for j in t.nv:
 					var a := i * t.nv + j
 					var x := t.aus[a]
@@ -333,6 +373,10 @@ func _kapseln(t: Tuchnetz, l: Dictionary) -> void:
 	var q := "R" if t.vz < 0.0 else "L"
 	var liste := [["thighR", "shinR", 0.090], ["thighL", "shinL", 0.090], ["shinR", "footR", 0.066], ["shinL", "footL", 0.066], ["thighR", "thighL", 0.125], ["hips", "chest", 0.115],
 		["chest", "neck", 0.13], ["upperarm" + q, "forearm" + q, 0.050], ["forearm" + q, "hand" + q, 0.048]]
+	if t.aermel and not aermel_kapseln.is_empty():
+		liste = [["shinR", "footR", 0.060], ["shinL", "footL", 0.060]]
+		for x in aermel_kapseln:
+			liste.append([String(x[0]).replace("<S>", q), String(x[1]).replace("<S>", q), float(x[2])])
 	for k in liste:
 		a.append(l[k[0]].origin)
 		b.append(l[k[1]].origin)

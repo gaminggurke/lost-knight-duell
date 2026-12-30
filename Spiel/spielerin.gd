@@ -88,17 +88,18 @@ const FIGUREN := {
 		"rock_wind": true, # Rock weht im Fahrtwind (gegen die Bewegung), siehe _rock
 		"bein_kapsel": 0.10}, # Oberschenkel als Kapsel (Radius): sie sind kraeftiger, sonst drueckt das Bein beim Sprinten durch den Rock
 	# Bogenschuetzinnen (PLAN_BOGEN.md): Linksklick spannt, Rechtsklick zielt, E = Dash, X = Eis- bzw. Feuerpfeil.
-	# "platzhalter": bis ihre Modelle fertig sind, leihen sie sich Ritterin bzw. Daemonin (ohne Schild, mit einfachem Bogen).
+	# "platzhalter": bis ihr Modell fertig ist, leiht sich die Frostschuetzin die Ritterin (ohne Schild, mit einfachem Bogen).
+	# Flammenschuetzin: eigenes Modell mit Bogen (bogen.gd), Aermeln als Stoff (umhang.gd, stoff_daten.gd) und zweitem Skin.
 	"frost": {"name": "Frostschützin", "modell": "res://modelle/ritterin.glb", "platzhalter": true, "waffe": "bogen",
 		"klinge_a": Vector3(-0.483, 0.105, 0.392), "klinge_0": Vector3(-0.335, 0.86, 0.185), "klinge_b": Vector3(-0.503, 0.012, 0.419),
 		"koerper": "Ritterin", "ult_aus": ["Stoff_Top", "Stoff_Hose", "Knopf"], "haut_schatten": true, "x": "eis", "ton": "eis",
 		"q_fetzen": Color(0.62, 0.80, 1.0), "q_form": "seide", "q_glanz": "eis", # Goldpfeil: blaue Seidenfetzen und Eiskristalle
 		"effekt": Color(0.55, 0.88, 1.0), "pfeil_schaft": Color(0.94, 0.94, 0.92), "pfeil_feder": Color(0.45, 0.70, 1.0),
 		"bogen_farbe": Color(0.93, 0.94, 0.96), "bogen_zier": Color(0.72, 0.80, 0.92), "sehne": Color(0.90, 0.95, 1.0)},
-	"flamme": {"name": "Flammenschützin", "modell": "res://modelle/daemon.glb", "platzhalter": true, "waffe": "bogen",
+	"flamme": {"name": "Flammenschützin", "modell": "res://modelle/flamme.glb", "waffe": "bogen",
 		"klinge_a": Vector3(-0.511, 0.101, 0.414), "klinge_0": Vector3(-0.438, 0.846, 0.331), "klinge_b": Vector3(-0.520, 0.002, 0.425),
-		"koerper": "Daemonin", "huelle": ["Innenhaut", "Rock"], "ult_aus": ["Stoff_Top", "Stoff_Hose", "Knopf"], "haut_schatten": true, "x": "feuer", "ton": "feuer",
-		"rock_wind": true, "bein_kapsel": 0.10,
+		"koerper": "Flamme", "huelle": ["AermelR", "AermelL"], "ult_aus": ["Stoff_Top", "Stoff_Hose", "Knopf"], "haut_schatten": true, "x": "feuer", "ton": "feuer",
+		"rock_wind": true, "bein_kapsel": 0.085,
 		"q_fetzen": Color(0.80, 0.08, 0.06), "q_form": "blatt", "q_glanz": "glut", # Goldpfeil: rote Bluetenblaetter und Glut
 		"effekt": Color(1.0, 0.45, 0.15), "pfeil_schaft": Color(0.09, 0.08, 0.08), "pfeil_feder": Color(0.85, 0.12, 0.08),
 		"bogen_farbe": Color(0.08, 0.07, 0.07), "bogen_zier": Color(0.90, 0.70, 0.30), "sehne": Color(0.95, 0.90, 0.85)},
@@ -328,6 +329,9 @@ func _ready() -> void:
 	FARBE.ton = FIGUREN[figur].get("ton", "")
 # ---------------------------------------------------------------- Animation
 const LAGEN := ["idle", "walk", "run", "air", "fly", "glide", "death"]
+var eigene_dashes := false # Modell hat eigene Dash-Bewegungen (dash_zurueck, _links, _rechts, _vor, _salto)
+var eigene_ult_bogen := false # Modell hat die Goldpfeil-Haltung (ult_bogen, als "ult" abgespielt)
+var eigene_ult_schuss := false # Modell hat ult_schuss (frueher Klick beim Goldpfeil: gleich in den Schuss schneiden)
 
 func _animationen() -> void:
 	var ap: AnimationPlayer = modell.find_children("*", "AnimationPlayer", true, false)[0]
@@ -387,6 +391,34 @@ func _animationen() -> void:
 		bt.connect_node(n, 0, vorher)
 		bt.connect_node(n, 1, "a_" + n)
 		vorher = n
+	# Eigene Dash-Bewegungen der Bogenschuetzinnen (ganzer Koerper, Drehung und Salto stecken in der Animation)
+	eigene_dashes = ap.has_animation("dash_zurueck")
+	eigene_ult_bogen = ap.has_animation("ult_bogen")
+	if eigene_dashes:
+		for n in ["dash_zurueck", "dash_links", "dash_rechts", "dash_vor", "dash_salto"]:
+			var da := AnimationNodeAnimation.new()
+			da.animation = n
+			bt.add_node("a_" + n, da)
+			var dn := AnimationNodeOneShot.new()
+			dn.fadein_time = 0.03
+			dn.fadeout_time = 0.12
+			bt.add_node(n, dn)
+			bt.connect_node(n, 0, vorher)
+			bt.connect_node(n, 1, "a_" + n)
+			vorher = n
+	# Goldpfeil frueh abgeschossen: die Ult-Animation zielt noch bis 5.0 s, darum eine eigene Schuss-Bewegung
+	eigene_ult_schuss = ap.has_animation("ult_schuss")
+	if eigene_ult_schuss:
+		var ua := AnimationNodeAnimation.new()
+		ua.animation = "ult_schuss"
+		bt.add_node("a_ult_schuss", ua)
+		var uo := AnimationNodeOneShot.new()
+		uo.fadein_time = 0.05
+		uo.fadeout_time = 0.2
+		bt.add_node("ult_schuss", uo)
+		bt.connect_node("ult_schuss", 0, vorher)
+		bt.connect_node("ult_schuss", 1, "a_ult_schuss")
+		vorher = "ult_schuss"
 	# Sturzhieb: gleiche Bewegung, aber der linke Arm behaelt den Schild
 	for n in [["hsturz", "sturz", 0.05, 0.10], ["haufprall", "aufprall", 0.03, 0.22]]:
 		var ha := AnimationNodeAnimation.new()
@@ -972,6 +1004,8 @@ func _dash_start(r := Vector3.ZERO) -> void:
 		dash_yaw = atan2(dash_richtung.x, dash_richtung.z)
 	blockt = false
 	stoss = Vector3.ZERO
+	if eigene_dashes:
+		baum.set("parameters/dash_%s/request" % dash_art, AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
 	_ton("schwung", -5.0, 1.4, 0.06)
 	_ton("fluegel", -12.0, 1.6, 0.06)
 	_melde("dash", [dash_richtung, dash_art])
@@ -1008,6 +1042,11 @@ func _dash_takt(delta: float) -> void:
 
 ## Haltung im Dash (bis die Modelle eigene Bewegungen haben): zur Seite drehen, tief gleiten, vor springen, Salto
 func _dash_haltung(k: float) -> void:
+	if eigene_dashes:
+		# eigene Animation: nur die Blickrichtung halten
+		modell.basis = Basis(Vector3.UP, dash_yaw)
+		modell.position = Vector3.ZERO
+		return
 	var w := smoothstep(0.0, 1.0, k)
 	var yaw := dash_yaw
 	var flip := 0.0
@@ -1497,7 +1536,9 @@ func ulti() -> void:
 	zustand_fx.zuruecksetzen() # die Verwandlung loescht auch Feuer (und braucht dieselben Netze)
 	ult_zeit = 0.0001
 	if bogen_ult:
-		bogen_ult.start() # Goldpfeil (bogen_ult.gd); die Animation ult_bogen kommt mit den echten Modellen
+		bogen_ult.start() # Goldpfeil (bogen_ult.gd)
+		if eigene_ult_bogen:
+			baum.set("parameters/ult/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE) # schwebende Haltung
 	else:
 		ult_effekt.start()
 		baum.set("parameters/ult/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
@@ -1556,6 +1597,8 @@ func _ult_ende() -> void:
 	ult_effekt.stopp()
 	if bogen_ult:
 		bogen_ult.stopp()
+		if eigene_ult_bogen:
+			baum.set("parameters/ult/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FADE_OUT)
 
 func angreifen() -> void:
 	if bogen:
@@ -1876,7 +1919,7 @@ func finisher_bereit() -> void:
 	faellt = false
 	stoss = Vector3.ZERO
 	velocity = Vector3.ZERO
-	for n in ["attack1", "attack2", "attack3", "blockhit", "hit", "spezial", "sturz", "aufprall", "ult", "hsturz", "haufprall"]:
+	for n in ["attack1", "attack2", "attack3", "blockhit", "hit", "spezial", "sturz", "aufprall", "ult", "hsturz", "haufprall", "ult_schuss", "dash_zurueck", "dash_links", "dash_rechts", "dash_vor", "dash_salto"]:
 		baum.set("parameters/%s/request" % n, AnimationNodeOneShot.ONE_SHOT_REQUEST_ABORT)
 	if spezial_zeit > 0.0:
 		_spezial_ende()
@@ -2867,6 +2910,8 @@ func netz_ereignis(n: String, werte: Array) -> void:
 			zustand_fx.zuruecksetzen()
 			if bogen_ult:
 				bogen_ult.start(true) # Goldpfeil: nur die Bilder, der Ablauf folgt ult_zeit aus dem Netz
+				if eigene_ult_bogen:
+					baum.set("parameters/ult/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
 			else:
 				ult_effekt.start()
 				baum.set("parameters/ult/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
@@ -2901,6 +2946,8 @@ func netz_ereignis(n: String, werte: Array) -> void:
 				dash_yaw = atan2(dash_richtung.x, dash_richtung.z)
 			dash_zeit = 0.0001
 			dash_bild = 0.0
+			if eigene_dashes:
+				baum.set("parameters/dash_%s/request" % dash_art, AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
 			_ton("schwung", -5.0, 1.4, 0.06)
 			_ton("fluegel", -12.0, 1.6, 0.06)
 		"getroffen":

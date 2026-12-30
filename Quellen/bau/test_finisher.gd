@@ -5,6 +5,11 @@ func warte(s: float) -> void:
 	await create_timer(s, true, false, true).timeout
 func run() -> void:
 	load("res://spielerin.gd").figur = "ritterin"
+	var opfer_figur := ""
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("opfer="):
+			opfer_figur = a.substr(6) # z. B. opfer=flamme
+	load("res://spielerin.gd").gegner_figur = opfer_figur
 	# Tests laufen auf der ersten Karte, mit Argument "whitechapel" auf der zweiten (nahe an einer Hauswand)
 	var wc := "whitechapel" in OS.get_cmdline_user_args()
 	load("res://karten.gd").fest = "whitechapel" if wc else "ruinen"

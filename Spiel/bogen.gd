@@ -2,6 +2,8 @@ extends Node3D
 ## Bogen der Bogenschuetzinnen (PLAN_BOGEN.md 4.1): Linksklick halten = spannen, loslassen = Schuss,
 ## Rechtsklick = genau zielen. Die Arme greifen per Zwei-Knochen-IK an Bogen und Sehne, der Oberkoerper neigt sich mit
 ## (blick.gd). Hat das Modell keinen eigenen Bogen (Platzhalter-Figuren), entsteht hier ein einfacher Bogen.
+## Eigener Bogen (Knochen bogen, bogen_o1/o2, bogen_u1/u2): er wird beim Zielen quer zur Schussrichtung gedreht und biegt
+## sich beim Spannen. Die Sehne entsteht hier aus zwei Staeben (Kerben aus der Modell-Sehne), den Pfeil zeigt pfeil_hand.
 ## Pfeile fliegen mit pfeil.gd. Trefferzeichen und Spannung liest hud.gd.
 
 const PFEIL := preload("res://pfeil.gd")
@@ -56,6 +58,21 @@ var pfeil_netz: Mesh
 var x_netze := {}
 var arm_l := -1.0 # linker Arm von der Schulter bis zur Faustmitte (m), beim ersten Takt aus dem Skelett
 var mess := {} # Tests: anker, griff (Soll) und hl, hr (Faustmitten nach der IK)
+# Eigener Bogen aus dem Modell
+var k_bogen := -1
+var k_o1 := -1
+var k_o2 := -1
+var k_u1 := -1
+var k_u2 := -1
+var kerbe_o := Vector3.ZERO # obere Kerbe im Raum von bogen_o2 (bzw. bogen)
+var kerbe_u := Vector3.ZERO
+var sehne_ruhe := Vector3.ZERO # Sehnenmitte in Ruhe im Raum von bogen
+var stand := STAND # Abstand Griff-Sehne in Ruhe
+var vorn_lokal := Vector3.BACK # Schussrichtung im Raum von bogen (von der Sehne weg)
+var hand_r: Node3D # offene rechte Hand (Modell)
+var zug_r: Node3D # rechte Zugfaust (Modell), sichtbar solange sie die Sehne haelt
+const BIEGEN := Vector2(0.10, 0.08) # so weit (rad) biegen sich die Wurfarme bei vollem Auszug (innen, aussen)
+var flug_k := 0.0 # eigener Bogen: im Flug senkrecht in der ausgestreckten Hand (0..1, weich)
 
 class Takt extends SkeletonModifier3D:
 	var b: Node
@@ -110,6 +127,7 @@ func einrichten(figur: Node3D) -> void:
 	if eig:
 		halter = eig
 		eigener = true
+		_eigener_bogen(sk)
 	else:
 		halter = _platzhalter(d)
 		s.modell.add_child(halter)
@@ -125,6 +143,90 @@ func einrichten(figur: Node3D) -> void:
 	for x in [sehne_o, sehne_u, pfeil_hand]:
 		x.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	halter.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+
+## Eigener Bogen: Kerben aus der Modell-Sehne (oberste und unterste Punkte), Sehnenmitte am Knochen "sehne".
+## Modell-Sehne und Modell-Pfeil werden ausgeblendet (die Staebe und pfeil_hand ersetzen sie).
+func _eigener_bogen(sk: Skeleton3D) -> void:
+	k_bogen = sk.find_bone("bogen")
+	k_o1 = sk.find_bone("bogen_o1")
+	k_o2 = sk.find_bone("bogen_o2")
+	k_u1 = sk.find_bone("bogen_u1")
+	k_u2 = sk.find_bone("bogen_u2")
+	hand_r = s.modell.find_child("HandR", true, false) as Node3D
+	zug_r = s.modell.find_child("ZugR", true, false) as Node3D
+	if zug_r:
+		zug_r.visible = false
+	var mp := s.modell.find_child("Pfeil", true, false) as Node3D
+	if mp:
+		mp.visible = false
+	var sn := s.modell.find_child("Sehne", true, false) as MeshInstance3D
+	if k_bogen < 0 or sn == null:
+		return
+	sn.visible = false
+	var rb := sk.get_bone_global_rest(k_bogen)
+	var zu := rb.affine_inverse()
+	var punkte: PackedVector3Array = sn.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	var y_max := -INF
+	var y_min := INF
+	for p in punkte:
+		var l := zu * (sn.transform * p)
+		y_max = maxf(y_max, l.y)
+		y_min = minf(y_min, l.y)
+	var oben := Vector3.ZERO
+	var unten := Vector3.ZERO
+	var n_o := 0
+	var n_u := 0
+	for p in punkte:
+		var w := sn.transform * p
+		var l := zu * w
+		if l.y > y_max - 0.004:
+			oben += w
+			n_o += 1
+		elif l.y < y_min + 0.004:
+			unten += w
+			n_u += 1
+	oben /= maxf(n_o, 1)
+	unten /= maxf(n_u, 1)
+	kerbe_o = (sk.get_bone_global_rest(k_o2).affine_inverse() if k_o2 >= 0 else zu) * oben
+	kerbe_u = (sk.get_bone_global_rest(k_u2).affine_inverse() if k_u2 >= 0 else zu) * unten
+	var ks := sk.find_bone("sehne")
+	sehne_ruhe = zu * (sk.get_bone_global_rest(ks).origin if ks >= 0 else (oben + unten) * 0.5)
+	stand = sehne_ruhe.length()
+	vorn_lokal = Vector3(-sehne_ruhe.x, 0.0, -sehne_ruhe.z).normalized()
+	mess.bogen = {"kerbe_o": zu * oben, "kerbe_u": zu * unten, "sehne": sehne_ruhe, "stand": stand}
+
+## Eigener Bogen in der Hand: beim Zielen quer zur Schussrichtung (Basis b wie beim Platzhalter: y oben, z zum Ziel),
+## Wurfarme biegen sich mit der Spannung. Antwort: Lage des Knochens bogen in der Welt.
+func _eigener_halten(sk: Skeleton3D, b: Basis, k: float) -> Transform3D:
+	var jetzt := sk.get_bone_global_pose(k_bogen)
+	var kf := flug_k * (1.0 - k)
+	if k > 0.001 or kf > 0.001:
+		var lokal := Basis(Vector3.UP.cross(vorn_lokal), Vector3.UP, vorn_lokal).transposed() # Bogenrahmen im Knochen
+		var zu := sk.global_basis.orthonormalized().inverse()
+		var q := jetzt.basis.orthonormalized().get_rotation_quaternion()
+		if kf > 0.001:
+			# im Flug: senkrecht, Bogen nach vorn (die Flug-Animationen halten ihn sonst quer)
+			var vor: Vector3 = s.modell.global_basis.z
+			vor = Vector3(vor.x, 0.0, vor.z).normalized() if Vector2(vor.x, vor.z).length() > 0.05 else Vector3.FORWARD
+			var bf := Basis(Vector3.UP.cross(vor).normalized(), Vector3.UP, vor)
+			q = q.slerp((zu * (bf * lokal)).orthonormalized().get_rotation_quaternion(), kf)
+		if k > 0.001:
+			q = q.slerp((zu * (b * lokal)).orthonormalized().get_rotation_quaternion(), k) # so soll der Knochen beim Zielen stehen
+		sk.set_bone_global_pose(k_bogen, Transform3D(Basis(q), jetzt.origin))
+	var biege := spann * k if (haelt or los_gewollt or spann > 0.0) else 0.0
+	if biege > 0.001:
+		var achse := vorn_lokal.cross(Vector3.UP).normalized() # im Raum von bogen: oben wandert zur Sehne
+		for paar in [[k_o1, k_o2, 1.0], [k_u1, k_u2, -1.0]]:
+			var a: int = paar[0]
+			var c: int = paar[1]
+			var v: float = paar[2]
+			if a < 0:
+				continue
+			sk.set_bone_pose_rotation(a, (Quaternion(achse, v * BIEGEN.x * biege) * sk.get_bone_pose_rotation(a)).normalized())
+			if c >= 0:
+				var ac := (sk.get_bone_pose_rotation(a).inverse() * achse).normalized()
+				sk.set_bone_pose_rotation(c, (Quaternion(ac, v * BIEGEN.y * biege) * sk.get_bone_pose_rotation(c)).normalized())
+	return sk.global_transform * sk.get_bone_global_pose(k_bogen)
 
 func _stab(f: Color) -> MeshInstance3D:
 	var m := MeshInstance3D.new()
@@ -218,6 +320,7 @@ func takt(delta: float) -> void:
 		if haelt and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 			spannen(false) # Loslassen ausserhalb des Fensters verpasst
 	nachlegen = maxf(0.0, nachlegen - delta)
+	flug_k = move_toward(flug_k, 1.0 if s.fliegt else 0.0, delta * 3.0)
 	if s.netz:
 		pass # spann, haelt und zielt kommen aus dem Netz (netz_zustand), Schuesse als Ereignis (netz_schuss)
 	elif ult:
@@ -417,7 +520,7 @@ func vor_ik(_delta: float) -> void:
 	var w := ad * ad - a.length_squared() + reich * reich
 	var auszug := clampf(-ad + sqrt(maxf(w, 0.0)), 0.35, 0.85)
 	var griff := anker + richtung * auszug
-	var spannweg := lerpf(STAND + 0.04, auszug, smoothstep(0.0, 1.0, spann))
+	var spannweg := lerpf(stand + 0.04, auszug, smoothstep(0.0, 1.0, spann))
 	var sehne_soll := griff - richtung * spannweg
 	# Die IK setzt das Handgelenk, Griff und Sehne liegen etwa 7 cm weiter an den Fingern
 	ziel_l.global_position = griff - richtung * HAND
@@ -471,14 +574,34 @@ func nach_ik() -> void:
 	var b_ziel := Basis(oben_ziel.cross(richtung).normalized(), oben_ziel, richtung).orthonormalized()
 	var b := Basis(b_ruhe.get_rotation_quaternion().slerp(b_ziel.get_rotation_quaternion(), k))
 	var griff := hl + b.y * 0.01
-	if not eigener:
-		var sz := 1.0 + 0.25 * spann * k
-		halter.global_transform = Transform3D(b * Basis.from_scale(Vector3(1.0, 1.0 - 0.04 * spann * k, sz)), griff)
-	var gt := Transform3D(b, griff)
-	var spitze_o := gt * Vector3(0, OBEN * (1.0 - 0.05 * spann * k), -STAND * (1.0 + 0.25 * spann * k) + 0.035)
-	var spitze_u := gt * Vector3(0, -OBEN * (1.0 - 0.05 * spann * k), -STAND * (1.0 + 0.25 * spann * k) + 0.035)
-	var ruhe := gt * Vector3(0, 0, -STAND + 0.02)
+	var spitze_o: Vector3
+	var spitze_u: Vector3
+	var ruhe: Vector3
+	if eigener and k_bogen >= 0:
+		# eigener Bogen: Griff, Kerben und Sehnenmitte kommen aus seinen Knochen
+		var bt := _eigener_halten(sk, b_ziel, k)
+		griff = bt.origin
+		spitze_o = sk.global_transform * sk.get_bone_global_pose(k_o2 if k_o2 >= 0 else k_bogen) * kerbe_o
+		spitze_u = sk.global_transform * sk.get_bone_global_pose(k_u2 if k_u2 >= 0 else k_bogen) * kerbe_u
+		ruhe = bt * sehne_ruhe
+		mess.bogen_vorn = (bt.basis.orthonormalized() * vorn_lokal).normalized()
+		mess.bogen_oben = bt.basis.orthonormalized().y.normalized()
+		mess.spitzen = [spitze_o, spitze_u, griff]
+	else:
+		if not eigener:
+			var sz := 1.0 + 0.25 * spann * k
+			halter.global_transform = Transform3D(b * Basis.from_scale(Vector3(1.0, 1.0 - 0.04 * spann * k, sz)), griff)
+		var gt := Transform3D(b, griff)
+		spitze_o = gt * Vector3(0, OBEN * (1.0 - 0.05 * spann * k), -STAND * (1.0 + 0.25 * spann * k) + 0.035)
+		spitze_u = gt * Vector3(0, -OBEN * (1.0 - 0.05 * spann * k), -STAND * (1.0 + 0.25 * spann * k) + 0.035)
+		ruhe = gt * Vector3(0, 0, -STAND + 0.02)
 	var zug := k * smoothstep(0.0, 0.12, spann) if (haelt or los_gewollt or spann > 0.0) else 0.0
+	if zug_r:
+		# Modell: Zugfaust, solange sie die Sehne haelt, sonst die offene Hand
+		var halten := zug > 0.05 or (ult and ult_halt and (haelt or spann > 0.0))
+		zug_r.visible = halten
+		if hand_r:
+			hand_r.visible = not halten
 	_sehne = ruhe.lerp(hr, zug)
 	_linie(sehne_o, spitze_o, _sehne)
 	_linie(sehne_u, spitze_u, _sehne)

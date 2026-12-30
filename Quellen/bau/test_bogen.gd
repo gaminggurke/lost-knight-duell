@@ -27,7 +27,8 @@ func run() -> void:
 	var K = load("res://karten.gd")
 	K.fest = "whitechapel"
 	var SP = load("res://spielerin.gd")
-	SP.figur = "frost"
+	var fa := OS.get_cmdline_user_args()
+	SP.figur = fa[0] if fa.size() > 0 else "frost" # z. B. -- flamme
 	SP.gegner_figur = "ritterin"
 	change_scene_to_file("res://main.tscn")
 	await warte(0.5)
@@ -126,10 +127,11 @@ func run() -> void:
 	print("T: Orbs auf der Karte: %s" % str(m.orbs.orbs.map(func(o): return o.farbe)))
 	var o_eigen = null
 	var o_fremd = null
+	var eigen_farbe: String = s.FIGUREN[s.art].get("x", "eis") # Orb-Farbe der Schuetzin: eis bzw. feuer
 	for o in m.orbs.orbs:
-		if o.farbe == "eis" and o_eigen == null:
+		if o.farbe == eigen_farbe and o_eigen == null:
 			o_eigen = o
-		elif o.farbe != "eis" and o_fremd == null:
+		elif o.farbe != eigen_farbe and o_fremd == null:
 			o_fremd = o
 	if o_fremd:
 		s.neu_anfangen()

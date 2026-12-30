@@ -344,6 +344,10 @@ func netz_schuss(start: Vector3, v: Vector3, gesperrt: bool) -> void:
 	_schuss_bild(start, v.normalized())
 
 func _schuss_bild(start: Vector3, dir: Vector3) -> void:
+	if s.eigene_ult_schuss and s.ult_zeit < AUTO - 0.1:
+		# frueher Klick: die Ult-Animation zielt noch bis 5.0 s, also gleich in die Schuss-Bewegung schneiden
+		s.baum.set("parameters/ult/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FADE_OUT)
+		s.baum.set("parameters/ult_schuss/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
 	_ton("q_grosser_pfeil", -3.0, 1.15)
 	_ton("schwung", -5.0, 0.75)
 	var w := s.get_parent()

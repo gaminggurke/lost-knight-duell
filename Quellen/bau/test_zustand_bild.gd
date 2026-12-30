@@ -106,8 +106,9 @@ func run() -> void:
 	s.kamera_yaw = 0.0
 	s.kamera_pitch = -0.12
 	s.bogen.maus_pruefen = false
-	await ablauf("ritterin", start)
-	await ablauf("daemon", start)
+	var liste: PackedStringArray = (args[1] if args.size() > 1 else "ritterin,daemon").split(",") # Figuren der Getroffenen
+	for f in liste:
+		await ablauf(f, start)
 	# Spielansicht: die Schuetzin selbst ist eingefroren (Flug gesperrt im Fluegelfeld unten)
 	p.global_position = start + Vector3(0, 0, -30)
 	s._versetzen(start)
