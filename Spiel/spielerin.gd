@@ -2232,6 +2232,8 @@ var puppe_spannt := 0.0 # so lange spannt sie noch
 var puppe_kopf := false # zielt diesmal auf den Kopf
 var puppe_streu := Vector3.ZERO
 var puppe_adler := 0 # Adler greift sie an: 0 noch offen, 1 sie schiesst ihn ab, 2 sie bemerkt ihn nicht
+var puppe_orb := Vector3.INF # zielt gerade auf diesen Orb ihrer Farbe (Q aufladen)
+var puppe_orb_warte := 2.0 # bis sie wieder nach einem Orb schaut
 func _puppe_bogen(delta: float, s: Node3D, _d: Vector3, flach: Vector3, weit: float):
 	bogen.ziel_von_aussen = true
 	var auge := global_position + Vector3.UP * 1.45
@@ -2266,6 +2268,32 @@ func _puppe_bogen(delta: float, s: Node3D, _d: Vector3, flach: Vector3, weit: fl
 	var frei := strahl(auge, ziel_p).is_empty()
 	# Goldpfeil (Q): bei freier Sicht aus mittlerer Entfernung; waehrend der Ult zielt sie nur (bogen_ult.gd schiesst)
 	if ult_zeit > 0.0:
+		puppe_orb = Vector3.INF
+		return Vector3.ZERO
+	# Q aufladen: ab und zu einen Orb ihrer Farbe abschiessen (frei zu sehen, bis 30 m), meist wenn die Spielerin weiter weg ist
+	puppe_orb_warte -= delta
+	if puppe_orb == Vector3.INF and not bogen.haelt and ult_ladung < ULT_ORBS and puppe_orb_warte <= 0.0:
+		puppe_orb_warte = randf_range(1.2, 2.5)
+		var ob: Node = get_parent().get_node_or_null("Orbs")
+		if ob and ob.has_method("naechster") and (weit > 12.0 or randf() < 0.35):
+			var op: Vector3 = ob.naechster(orb_farbe(), auge, 30.0)
+			if op != Vector3.INF and strahl(auge, op).is_empty():
+				puppe_orb = op
+	if puppe_orb != Vector3.INF:
+		var fo := auge.distance_to(puppe_orb) / 45.0
+		var zo: Vector3 = puppe_orb + Vector3.UP * (0.5 * BOGEN.PFEIL.SCHWERE * fo * fo)
+		var dz := zo - global_position
+		kamera_yaw = atan2(-dz.x, -dz.z)
+		bogen.ziel = zo
+		if bogen.haelt:
+			puppe_spannt -= delta
+			if puppe_spannt <= 0.0:
+				bogen.spannen(false)
+				puppe_pause = randf_range(0.2, 0.5)
+				puppe_orb = Vector3.INF
+		elif bogen.nachlegen <= 0.0 and dash_zeit <= 0.0 and puppe_pause <= 0.0:
+			bogen.spannen(true)
+			puppe_spannt = 0.65 # voll gespannt: flacher, gerader Flug
 		return Vector3.ZERO
 	if ult_ladung >= ULT_ORBS and frei and weit > 6.0 and weit < 45.0 and dash_zeit <= 0.0:
 		bogen.abbrechen()

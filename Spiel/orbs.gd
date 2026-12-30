@@ -190,9 +190,10 @@ func _sicht(o: Dictionary, k: float) -> void:
 	o.funken.visible = k > 0.3
 
 ## Ein Pfeil fliegt von a nach b: trifft er einen Orb in der Farbe der Schuetzin, sammelt sie ihn ein (Antwort true,
-## der Pfeil verpufft). Durch Orbs der fremden Farbe fliegt er hindurch. So sammelt nur die eigene Spielerin.
+## der Pfeil verpufft). Durch Orbs der fremden Farbe fliegt er hindurch. Es sammeln die eigene Spielerin und im
+## Training die Uebungsgegnerin (online gibt es keine).
 func pfeil(a: Vector3, b: Vector3, schuetzin: Node) -> bool:
-	if schuetzin == null or schuetzin != _spielerin() or not schuetzin.lebt():
+	if schuetzin == null or not schuetzin.lebt() or not (schuetzin == _spielerin() or (sync == null and schuetzin.get("puppe"))):
 		return false
 	var eigen: String = schuetzin.orb_farbe()
 	for o in orbs:
@@ -214,6 +215,20 @@ func pfeil(a: Vector3, b: Vector3, schuetzin: Node) -> bool:
 			return true
 		return false
 	return false
+
+## Naechster Orb dieser Farbe (Uebungsgegnerin), Vector3.INF wenn keiner naeher als weit
+func naechster(farbe: String, von: Vector3, weit: float) -> Vector3:
+	var beste := Vector3.INF
+	var bd := weit
+	for o in orbs:
+		if o.farbe != farbe:
+			continue
+		var p: Vector3 = o.knoten.global_position
+		var d := p.distance_to(von)
+		if d < bd:
+			bd = d
+			beste = p
+	return beste
 
 ## Zufaellige freie Stelle auf begehbarem Boden (Strahl von oben)
 func _platz(s: Node):
