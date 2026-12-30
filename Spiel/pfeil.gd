@@ -17,6 +17,7 @@ const FARBEN := {"": Color(0.95, 0.93, 0.88), "eis": Color(0.45, 0.85, 1.0), "fe
 
 static var _netze := {}
 static var _streif_shader: Shader
+static var _aura_shader: Shader
 static var steckende: Array = []
 
 var schuetzin: Node3D
@@ -34,6 +35,9 @@ var streif: MeshInstance3D
 var streif_mat: ShaderMaterial
 var licht: OmniLight3D
 var getroffen_cb: Callable # bogen.gd: Trefferzeichen und X-Ladung
+var einschlag_cb: Callable # Goldpfeil (bogen_ult.gd): grosser Einschlag (Punkt, Normale, in einer Kaempferin?)
+var aura_mat: ShaderMaterial # Goldpfeil: Leuchten um den Pfeil
+var glitzer: CPUParticles3D # Goldpfeil: goldene Funken entlang der Bahn
 var _durch: Array = [] # geschuetzte Kaempferinnen (Startschutz, Dash): durch sie fliegt er hindurch
 var _durch_rids: Array[RID] = []
 var orbs: Node = null
@@ -119,6 +123,29 @@ void fragment() {
 }"""
 	return _streif_shader
 
+## Leuchten (Goldpfeil): immer zur Kamera, Groesse aus dem Massstab des Knotens, Kern hell, langsam drehende Strahlen
+static func aura_shader() -> Shader:
+	if _aura_shader == null:
+		_aura_shader = Shader.new()
+		_aura_shader.code = """shader_type spatial;
+render_mode unshaded, blend_add, cull_disabled, depth_draw_never, shadows_disabled, fog_disabled;
+uniform vec4 farbe : source_color = vec4(1.0, 0.78, 0.30, 1.0);
+uniform float staerke = 1.0;
+uniform float strahlen = 1.0;
+void vertex() {
+	float g = length(MODEL_MATRIX[0].xyz);
+	MODELVIEW_MATRIX = VIEW_MATRIX * mat4(INV_VIEW_MATRIX[0] * g, INV_VIEW_MATRIX[1] * g, INV_VIEW_MATRIX[2] * g, MODEL_MATRIX[3]);
+}
+void fragment() {
+	vec2 q = (UV - 0.5) * 2.0; float r = length(q); float a = atan(q.y, q.x);
+	float st = pow(0.5 + 0.5 * sin(a * 6.0 + TIME * 1.7), 10.0) + 0.7 * pow(0.5 + 0.5 * sin(a * 9.0 - TIME * 2.6 + 1.3), 14.0);
+	float kern = exp(-r * r * 30.0);
+	float f = kern * 1.6 + exp(-r * r * 6.0) * 0.55 + exp(-r * 2.6) * 0.25 + st * strahlen * exp(-r * 2.2) * 0.45;
+	ALBEDO = mix(farbe.rgb * 1.8, vec3(1.0, 0.96, 0.86) * 2.4, clamp(kern, 0.0, 1.0));
+	ALPHA = clamp(f * staerke, 0.0, 1.0) * smoothstep(1.0, 0.7, r);
+}"""
+	return _aura_shader
+
 func starten(s: Node3D, p: Vector3, geschw: Vector3, a: String, sk: int, kk: int, ist_echt: bool, mesh: Mesh) -> void:
 	schuetzin = s
 	art = a
@@ -142,7 +169,7 @@ func starten(s: Node3D, p: Vector3, geschw: Vector3, a: String, sk: int, kk: int
 	streif_mat.shader = streif_shader()
 	var f: Color = FARBEN.get(art, FARBEN[""])
 	streif_mat.set_shader_parameter("farbe", f if art != "" else Color(0.75, 0.80, 0.95))
-	streif_mat.set_shader_parameter("breite", 0.035 if art != "" else 0.012)
+	streif_mat.set_shader_parameter("breite", (0.07 if art == "gold" else 0.035) if art != "" else 0.012)
 	streif_mat.set_shader_parameter("staerke", 1.0 if art != "" else 0.45)
 	streif.material_override = streif_mat
 	add_child(streif)
@@ -153,8 +180,63 @@ func starten(s: Node3D, p: Vector3, geschw: Vector3, a: String, sk: int, kk: int
 		licht.omni_range = 3.5 if art != "gold" else 6.0
 		licht.shadow_enabled = false
 		add_child(licht)
+	if art == "gold":
+		_gold_bauen()
 	global_position = p
 	_ausrichten()
+
+## Goldpfeil: Leuchten um die vordere Haelfte und goldene Funken, die hinter ihm zurueckbleiben
+func _gold_bauen() -> void:
+	var au := MeshInstance3D.new()
+	var q := QuadMesh.new()
+	q.size = Vector2.ONE
+	au.mesh = q
+	aura_mat = ShaderMaterial.new()
+	aura_mat.shader = aura_shader()
+	aura_mat.set_shader_parameter("staerke", 1.0)
+	au.material_override = aura_mat
+	au.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	au.extra_cull_margin = 1.0
+	au.scale = Vector3.ONE * 0.6
+	au.position = Vector3(0, 0, LAENGE * 0.3)
+	add_child(au)
+	glitzer = CPUParticles3D.new()
+	glitzer.local_coords = false
+	glitzer.amount = 48
+	glitzer.lifetime = 0.5
+	glitzer.direction = Vector3.UP
+	glitzer.spread = 180.0
+	glitzer.initial_velocity_min = 0.2
+	glitzer.initial_velocity_max = 1.2
+	glitzer.gravity = Vector3(0, -0.6, 0)
+	glitzer.damping_min = 1.0
+	glitzer.damping_max = 2.0
+	glitzer.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+	glitzer.emission_sphere_radius = 0.04
+	var ku := Curve.new()
+	ku.add_point(Vector2(0, 1))
+	ku.add_point(Vector2(1, 0))
+	glitzer.scale_amount_curve = ku
+	var fa := Gradient.new()
+	fa.set_color(0, Color(1.0, 0.95, 0.75, 1.0))
+	fa.set_color(1, Color(1.0, 0.62, 0.15, 0.0))
+	glitzer.color_ramp = fa
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	m.vertex_color_use_as_albedo = true
+	var k := SphereMesh.new()
+	k.radius = 0.01
+	k.height = 0.02
+	k.radial_segments = 6
+	k.rings = 3
+	k.material = m
+	glitzer.mesh = k
+	glitzer.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	glitzer.position = Vector3(0, 0, LAENGE * 0.5)
+	add_child(glitzer)
+	glitzer.emitting = true
 
 func _ausrichten() -> void:
 	if v.length() < 0.01:
@@ -172,12 +254,15 @@ func _physics_process(delta: float) -> void:
 			queue_free()
 		return
 	var a := global_position
-	if art == "gold" and is_instance_valid(ziel):
-		_lenken(delta)
+	if art == "gold":
+		# Goldpfeil: keine Schwerkraft, lenkt zur eingerasteten Gegnerin (ohne Ziel fliegt er geradeaus)
+		if is_instance_valid(ziel):
+			_lenken(delta)
 	else:
 		v.y -= SCHWERE * delta
 	var b := a + v * delta
-	if echt and orbs and is_instance_valid(orbs) and orbs.has_method("pfeil") and orbs.pfeil(a, b, schuetzin):
+	# Orbs sammeln nur die normalen Pfeile (der Goldpfeil soll nicht an einem Orb verpuffen)
+	if echt and art != "gold" and orbs and is_instance_valid(orbs) and orbs.has_method("pfeil") and orbs.pfeil(a, b, schuetzin):
 		_verpuffen(b)
 		return
 	var q := PhysicsRayQueryParameters3D.create(a, b, 1 | 2)
@@ -246,6 +331,9 @@ static func _kugel(a: Vector3, b: Vector3, c: Vector3, r: float) -> float:
 
 ## Goldpfeil: lenkt zum Ziel, aber nur solange es frei zu sehen ist (nicht um Ecken)
 func _lenken(delta: float) -> void:
+	if float(ziel.get("unsichtbar_zeit")) > 0.0 or float(ziel.get("tarn")) > 0.3:
+		ziel = null # unsichtbar geworden: er fliegt geradeaus weiter
+		return
 	var c: Vector3 = ziel.global_position + Vector3.UP * 1.15
 	var frei := get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(global_position, c, 1)).is_empty()
 	if not frei or not ziel.lebt():
@@ -270,6 +358,9 @@ func _treffen(g: Node3D, p: Vector3, kopf: bool) -> bool:
 	var aus := global_position - v.normalized() * 3.0
 	var r := "nichts"
 	if echt:
+		if not is_instance_valid(schuetzin):
+			queue_free() # die Schuetzin ist weg (Menue, Figurwechsel)
+			return true
 		var sch := kopf_schaden if kopf else schaden
 		var a := art if art != "" else ("kopf" if kopf else "pfeil")
 		r = schuetzin.schlag(g, aus, sch, 0.6 if art == "gold" else 0.0, false, a, p)
@@ -277,7 +368,8 @@ func _treffen(g: Node3D, p: Vector3, kopf: bool) -> bool:
 			return false
 		if r == "getroffen" or r == "gesendet":
 			if getroffen_cb.is_valid():
-				getroffen_cb.call(kopf, sch, not g.netz and r == "getroffen")
+				# Der Goldpfeil (Q) laedt X nicht auf (wie die Ult der Ritterin)
+				getroffen_cb.call(kopf, sch, not g.netz and r == "getroffen" and art != "gold")
 	elif float(g.get("schutz")) > 0.0:
 		return false # nur zum Ansehen (Pfeil der Netz-Gegnerin): die eigene Figur ist gerade geschuetzt
 	if r == "geblockt":
@@ -287,6 +379,8 @@ func _treffen(g: Node3D, p: Vector3, kopf: bool) -> bool:
 	TON.ort("treffer", p, -10.0 if kopf else -14.0, 1.25 if kopf else 1.1, 0.06)
 	EFFEKTE.funken(get_parent(), p, -v.normalized(), FARBEN.get(art, FARBEN[""]) if art != "" else Color(1.0, 0.92, 0.8), 8 if art == "" else 18, 3.0, 50.0)
 	if art == "gold":
+		if einschlag_cb.is_valid():
+			einschlag_cb.call(p, -v.normalized(), true)
 		queue_free() # der Goldpfeil zerfaellt im Ziel (bogen_ult.gd macht den grossen Einschlag)
 		return true
 	# in der Getroffenen stecken bleiben, am naechsten Knochen (bewegt sich mit ihr)
@@ -349,6 +443,15 @@ func _stecken(p: Vector3, n: Vector3) -> void:
 		if licht:
 			var tw := create_tween()
 			tw.tween_property(licht, "light_energy", 0.0, 0.8)
+	if art == "gold":
+		# Steckt in Wand oder Boden: goldene Funken und Risse, das Leuchten klingt ab
+		if einschlag_cb.is_valid():
+			einschlag_cb.call(p, n, false)
+		if glitzer:
+			glitzer.emitting = false
+		if aura_mat:
+			var tw2 := create_tween()
+			tw2.tween_method(func(w: float) -> void: aura_mat.set_shader_parameter("staerke", w), 1.0, 0.2, 1.2)
 	steckende.append(self)
 	while steckende.size() > MAX_STECKEN:
 		var alt = steckende.pop_front()

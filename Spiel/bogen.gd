@@ -33,6 +33,8 @@ var ziel := Vector3.ZERO # worauf gerade gezielt wird (Welt)
 var ziel_von_aussen := false # Puppe/Netz: ziel kommt von aussen
 var richtung := Vector3.FORWARD # Schussrichtung (aus der Brust)
 var maus_pruefen := true # aus: Tests steuern spannen() und zielt selbst
+var ult := false # Goldpfeil (bogen_ult.gd): Spannung und Schuss steuert die Ult, Linksklick spannt nicht
+var ult_halt := false # Goldpfeil: Bogen in Schusshaltung, auch ohne Pfeil auf der Sehne
 
 var ik: TwoBoneIK3D
 var ziel_l: Node3D
@@ -193,6 +195,8 @@ func _platzhalter(d: Dictionary) -> MeshInstance3D:
 # ---------------------------------------------------------------- Steuerung
 ## Linksklick gedrueckt / losgelassen (spielerin.gd, auch die Puppe)
 func spannen(an: bool) -> void:
+	if ult:
+		return # Goldpfeil: Linksklick schiesst ihn (bogen_ult.klick)
 	if an:
 		haelt = true
 		los_gewollt = false
@@ -205,7 +209,7 @@ func spannen(an: bool) -> void:
 
 ## Darf sie gerade spannen?
 func _frei() -> bool:
-	return s.lebt() and s.ult_zeit <= 0.0 and s.dash_zeit <= 0.0 and not s.im_finisher and not s.eingefroren()
+	return s.lebt() and (s.ult_zeit <= 0.0 or ult) and s.dash_zeit <= 0.0 and not s.im_finisher and not s.eingefroren()
 
 ## Je Physik-Takt (spielerin.gd)
 func takt(delta: float) -> void:
@@ -216,6 +220,8 @@ func takt(delta: float) -> void:
 	nachlegen = maxf(0.0, nachlegen - delta)
 	if s.netz:
 		pass # spann, haelt und zielt kommen aus dem Netz (netz_zustand), Schuesse als Ereignis (netz_schuss)
+	elif ult:
+		pass # Goldpfeil: bogen_ult.gd setzt haelt und spann und schiesst selbst
 	elif not _frei():
 		if spann > 0.0 or haelt:
 			spann = 0.0
@@ -233,7 +239,7 @@ func takt(delta: float) -> void:
 		if los_gewollt and spann_zeit >= MIN_ZEIT:
 			los_gewollt = false
 			_schuss()
-	var soll := 1.0 if (zielt or haelt or los_gewollt or spann > 0.0) and _frei() else 0.0
+	var soll := 1.0 if (zielt or haelt or los_gewollt or spann > 0.0 or (ult and ult_halt)) and _frei() else 0.0
 	halt = move_toward(halt, soll, delta * (8.0 if soll > 0.0 else 3.5))
 	if not ziel_von_aussen:
 		ziel = _kamera_ziel()

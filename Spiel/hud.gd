@@ -127,7 +127,11 @@ func _malen() -> void:
 	_spezial_feld(Vector2(x + 84, y))
 	_ult_feld(Vector2(x + 168, y))
 	if spielerin.bogen and spielerin.lebt() and not spielerin.im_finisher:
-		_fadenkreuz(b)
+		var bu: Node = spielerin.bogen_ult
+		if bu and bu.laeuft and bu.schuss_zeit < 0.0:
+			_goldring(b, bu)
+		else:
+			_fadenkreuz(b)
 
 ## Bogenschuetzinnen: Fadenkreuz in der Bildmitte. Beim Spannen ruecken die Striche zusammen und ein Ring fuellt sich.
 ## Trefferzeichen: weiss bei einem Koerpertreffer, golden bei einem Kopftreffer.
@@ -156,6 +160,54 @@ func _fadenkreuz(b: Vector2) -> void:
 		for d: Vector2 in [Vector2(1, 1), Vector2(-1, 1), Vector2(1, -1), Vector2(-1, -1)]:
 			flaeche.draw_line(m + d * g, m + d * (g + 9.0), Color(0, 0, 0, a * 0.5), 4.5)
 			flaeche.draw_line(m + d * g, m + d * (g + 9.0), tf, 2.6 if bg.treffer_kopf else 1.8)
+
+## Goldpfeil (Q der Bogenschuetzinnen, bogen_ult.gd): erst fuellt sich ein goldener Kreis, solange der Staub in den
+## Pfeil stroemt. Beim Zielen: vier Ringstuecke drehen sich, bis sie auf die Gegnerin einrasten (dann folgen sie ihr).
+## Aussen ein duenner Bogen: so lange, bis der Pfeil von selbst losgeht.
+func _goldring(b: Vector2, u: Node) -> void:
+	var t: float = spielerin.ult_zeit
+	var m := (b * 0.5).round()
+	var gold := Color(1.0, 0.80, 0.32)
+	var schatten := Color(0, 0, 0, 0.45)
+	if t < u.STAUB:
+		flaeche.draw_circle(m, 2.2, schatten)
+		flaeche.draw_circle(m, 1.4, gold)
+		return
+	if t < u.ZIELEN:
+		var k := clampf((t - u.STAUB) / (u.STAUB_ENDE - u.STAUB), 0.0, 1.0)
+		flaeche.draw_arc(m, 34.0, 0.0, TAU, 56, Color(gold, 0.18), 2.5, true)
+		flaeche.draw_arc(m, 34.0, -PI * 0.5, -PI * 0.5 + TAU * k, 56, schatten, 6.0, true)
+		flaeche.draw_arc(m, 34.0, -PI * 0.5, -PI * 0.5 + TAU * k, 56, gold, 3.2, true)
+		flaeche.draw_circle(m, 2.2, schatten)
+		flaeche.draw_circle(m, 1.6, gold)
+		return
+	var e: float = u.einrasten
+	var p := m
+	var z: Node3D = u.ziel
+	if is_instance_valid(z) and spielerin.kamera:
+		var w: Vector3 = z.global_position + Vector3.UP * 1.15
+		if not spielerin.kamera.is_position_behind(w):
+			p = m.lerp(spielerin.kamera.unproject_position(w), e)
+	var r := lerpf(38.0, 25.0, e)
+	var dreh := Time.get_ticks_msec() * 0.001 * 2.2 * (1.0 - e)
+	for i in 4:
+		var a0 := dreh + i * PI * 0.5 + 0.22
+		flaeche.draw_arc(p, r, a0, a0 + PI * 0.5 - 0.44, 14, schatten, 6.5, true)
+		flaeche.draw_arc(p, r, a0, a0 + PI * 0.5 - 0.44, 14, gold, 3.4, true)
+	if e > 0.05:
+		# eingerastet: Leuchten und vier Spitzen nach innen
+		flaeche.draw_arc(p, r + 6.0, 0.0, TAU, 56, Color(gold, 0.25 * e), 8.0, true)
+		for d: Vector2 in [Vector2.RIGHT, Vector2.LEFT, Vector2.UP, Vector2.DOWN]:
+			flaeche.draw_line(p + d * (r + 3.0), p + d * (r - 10.0 * e), schatten, 5.0)
+			flaeche.draw_line(p + d * (r + 3.0), p + d * (r - 10.0 * e), Color(gold, e), 2.8)
+	flaeche.draw_circle(m, 2.2, schatten)
+	flaeche.draw_circle(m, 1.5, gold)
+	var rest := clampf((u.AUTO - t) / (u.AUTO - u.ZIELEN), 0.0, 1.0)
+	flaeche.draw_arc(m, 50.0, -PI * 0.5, -PI * 0.5 + TAU * rest, 56, schatten, 4.0, true)
+	flaeche.draw_arc(m, 50.0, -PI * 0.5, -PI * 0.5 + TAU * rest, 56, Color(gold, 0.6), 2.0, true)
+	if t < u.ZIELEN + 1.2:
+		var a := 1.0 - clampf((t - u.ZIELEN - 0.8) / 0.4, 0.0, 1.0)
+		_schreib(m + Vector2(-90, 62), "Linksklick: Schuss", 17, Color(1.0, 0.88, 0.55, a), 180, HORIZONTAL_ALIGNMENT_CENTER)
 
 ## Bogenschuetzinnen: Rechtsklick = zielen (Zielfernrohr-Symbol, hell solange sie zielt)
 func _ziel_feld(p: Vector2) -> void:
@@ -269,8 +321,16 @@ func _ult_feld(p: Vector2) -> void:
 	if an:
 		flaeche.draw_rect(r, Color(1.0, 0.85, 0.5, 0.5))
 	var f := Color(1.0, 0.95, 0.80) if bereit or an else Color(0.50, 0.50, 0.55)
+	if spielerin.bogen:
+		# Bogenschuetzinnen: ein grosser goldener Pfeil (Goldpfeil)
+		var o := m + Vector2(0, 2.0 + (2.5 * sin(t * 6.0) if bereit else 0.0))
+		if bereit or an:
+			flaeche.draw_circle(o + Vector2(0, -16), 9.0, Color(1.0, 0.78, 0.30, 0.25))
+		flaeche.draw_colored_polygon(PackedVector2Array([o + Vector2(0, -26), o + Vector2(-7, -12), o + Vector2(-2, -13), o + Vector2(-2, 14), o + Vector2(2, 14), o + Vector2(2, -13), o + Vector2(7, -12)]), f)
+		for sx: float in [-1.0, 1.0]:
+			flaeche.draw_colored_polygon(PackedVector2Array([o + Vector2(0, 8), o + Vector2(7.0 * sx, 17), o + Vector2(7.0 * sx, 21), o + Vector2(0, 14)]), f)
 	# Drei Lichtpfeile ueber einem Kreis
-	for s in [-1.0, 0.0, 1.0]:
+	for s in ([] if spielerin.bogen else [-1.0, 0.0, 1.0]):
 		var o := m + Vector2(17.0 * s, -4.0 + 5.0 * absf(s) + (3.0 * sin(t * 6.0 + s) if bereit else 0.0))
 		flaeche.draw_colored_polygon(PackedVector2Array([o + Vector2(0, 16), o + Vector2(-5, 5), o + Vector2(-1.5, 6), o + Vector2(0, -20), o + Vector2(1.5, 6), o + Vector2(5, 5)]), f)
 	flaeche.draw_set_transform(m + Vector2(0, 20), 0.0, Vector2(1.0, 0.28))

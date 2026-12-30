@@ -44,6 +44,7 @@ const BLICK := preload("res://blick.gd")
 const UMHANG := preload("res://umhang.gd")
 const FARBE := preload("res://farbe.gd")
 const BOGEN := preload("res://bogen.gd")
+const BOGEN_ULT := preload("res://bogen_ult.gd")
 const ZUSTAND := preload("res://zustand.gd")
 # Bogenschuetzinnen (PLAN_BOGEN.md 4.2): E = Dash
 const DASH_WEITE := 5.5
@@ -91,12 +92,14 @@ const FIGUREN := {
 	"frost": {"name": "Frostschützin", "modell": "res://modelle/ritterin.glb", "platzhalter": true, "waffe": "bogen",
 		"klinge_a": Vector3(-0.483, 0.105, 0.392), "klinge_0": Vector3(-0.335, 0.86, 0.185), "klinge_b": Vector3(-0.503, 0.012, 0.419),
 		"koerper": "Ritterin", "ult_aus": ["Stoff_Top", "Stoff_Hose", "Knopf"], "haut_schatten": true, "x": "eis", "ton": "eis",
+		"q_fetzen": Color(0.62, 0.80, 1.0), "q_form": "seide", "q_glanz": "eis", # Goldpfeil: blaue Seidenfetzen und Eiskristalle
 		"effekt": Color(0.55, 0.88, 1.0), "pfeil_schaft": Color(0.94, 0.94, 0.92), "pfeil_feder": Color(0.45, 0.70, 1.0),
 		"bogen_farbe": Color(0.93, 0.94, 0.96), "bogen_zier": Color(0.72, 0.80, 0.92), "sehne": Color(0.90, 0.95, 1.0)},
 	"flamme": {"name": "Flammenschützin", "modell": "res://modelle/daemon.glb", "platzhalter": true, "waffe": "bogen",
 		"klinge_a": Vector3(-0.511, 0.101, 0.414), "klinge_0": Vector3(-0.438, 0.846, 0.331), "klinge_b": Vector3(-0.520, 0.002, 0.425),
 		"koerper": "Daemonin", "huelle": ["Innenhaut", "Rock"], "ult_aus": ["Stoff_Top", "Stoff_Hose", "Knopf"], "haut_schatten": true, "x": "feuer", "ton": "feuer",
 		"rock_wind": true, "bein_kapsel": 0.10,
+		"q_fetzen": Color(0.80, 0.08, 0.06), "q_form": "blatt", "q_glanz": "glut", # Goldpfeil: rote Bluetenblaetter und Glut
 		"effekt": Color(1.0, 0.45, 0.15), "pfeil_schaft": Color(0.09, 0.08, 0.08), "pfeil_feder": Color(0.85, 0.12, 0.08),
 		"bogen_farbe": Color(0.08, 0.07, 0.07), "bogen_zier": Color(0.90, 0.70, 0.30), "sehne": Color(0.95, 0.90, 0.85)},
 }
@@ -224,6 +227,7 @@ var power_effekt: Node3D # power.gd: Aufreiss-Effekt des Power-ups (Taste X der 
 var im_finisher := false # finisher.gd steuert die Figur (keine Steuerung, kein Netz-Zustand, keine Treffer)
 var finisher_tod := false # durch Schwerthieb besiegt: Finisher statt Umfallen, sie bleibt bis zur naechsten Runde stehen
 var bogen: Node3D = null # Bogenschuetzinnen: Bogen, Zielen und Pfeile (bogen.gd)
+var bogen_ult: Node3D = null # Bogenschuetzinnen: Goldpfeil auf Q (bogen_ult.gd)
 var farb_ton := "" # Effektfarbe der Bogenschuetzinnen (farbe.gd): "eis" oder "feuer"
 var zustand_fx: Node = null # Eis und Feuer auf dieser Figur (zustand.gd)
 var dash_zeit := 0.0 # E der Bogenschuetzinnen: laufender Dash (Sekunden seit Beginn)
@@ -312,6 +316,10 @@ func _ready() -> void:
 		bogen.name = "Bogen"
 		add_child(bogen)
 		bogen.einrichten(self)
+		bogen_ult = BOGEN_ULT.new()
+		bogen_ult.name = "Goldpfeil"
+		add_child(bogen_ult)
+		bogen_ult.einrichten(self)
 	zustand_fx = ZUSTAND.new()
 	zustand_fx.name = "Zustand"
 	add_child(zustand_fx)
@@ -604,7 +612,7 @@ func _unhandled_input(ev: InputEvent) -> void:
 	if not steuerbar or im_finisher:
 		return
 	if ev is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-		var m := MAUS * (0.6 if bogen and bogen.zielt else 1.0) # beim Zielen feiner
+		var m := MAUS * (0.6 if bogen and (bogen.zielt or bogen_ult.zielt_jetzt()) else 1.0) # beim Zielen feiner
 		kamera_yaw -= ev.relative.x * m
 		kamera_pitch = clampf(kamera_pitch - ev.relative.y * m, -1.2, 0.9)
 	elif ev is InputEventMouseButton and not ev.pressed:
@@ -615,6 +623,8 @@ func _unhandled_input(ev: InputEvent) -> void:
 			MOUSE_BUTTON_LEFT:
 				if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 					Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+				elif bogen and ult_zeit > 0.0:
+					bogen_ult.klick() # Goldpfeil: Linksklick = Schuss (ab der Zielphase)
 				elif bogen:
 					bogen.spannen(true) # Bogen: halten = spannen
 				else:
@@ -1467,9 +1477,9 @@ func orb() -> bool:
 	return true
 
 func ulti() -> void:
-	if bogen:
-		return # Goldpfeil der Bogenschuetzinnen: bogen_ult.gd (folgt)
-	if not lebt() or not steuerbar or ult_zeit > 0.0 or spezial_zeit > 0.0 or hieb_sturz > 0.0 or ult_ladung < ULT_ORBS or eingefroren():
+	if not lebt() or not (steuerbar or puppe) or ult_zeit > 0.0 or spezial_zeit > 0.0 or hieb_sturz > 0.0 or ult_ladung < ULT_ORBS or eingefroren():
+		return
+	if bogen and (dash_zeit > 0.0 or im_finisher):
 		return
 	for k in [1, 2, 3]:
 		baum.set("parameters/attack%d/request" % k, AnimationNodeOneShot.ONE_SHOT_REQUEST_FADE_OUT)
@@ -1486,8 +1496,11 @@ func ulti() -> void:
 		power_effekt.sofort_aus()
 	zustand_fx.zuruecksetzen() # die Verwandlung loescht auch Feuer (und braucht dieselben Netze)
 	ult_zeit = 0.0001
-	ult_effekt.start()
-	baum.set("parameters/ult/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
+	if bogen_ult:
+		bogen_ult.start() # Goldpfeil (bogen_ult.gd); die Animation ult_bogen kommt mit den echten Modellen
+	else:
+		ult_effekt.start()
+		baum.set("parameters/ult/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
 	_melde("q")
 
 func _ult_takt(delta: float) -> void:
@@ -1512,11 +1525,37 @@ func _ult_takt(delta: float) -> void:
 	if t >= ULT.DAUER or not lebt():
 		_ult_ende()
 
+## Goldpfeil der Bogenschuetzinnen (bogen_ult.gd): sie schwebt am Platz und dreht sich zum Ziel (die linke Schulter
+## vorn), angreifbar wie bei der Ult der Ritterin. Den Ablauf (Schuss, Ende) bestimmt bogen_ult.gd.
+func _bogen_ult_takt(delta: float) -> void:
+	ult_zeit += delta
+	block_kraft = 0.0
+	velocity = velocity.move_toward(Vector3.ZERO, 40.0 * delta)
+	folge = 16.0
+	var von := global_position
+	laufen(delta)
+	_traegheit_folgen(global_position - von, false)
+	modell.position.y = bogen_ult.hub()
+	modell.rotation.x = lerpf(modell.rotation.x, 0.0, 1.0 - exp(-10.0 * delta))
+	if bogen.richtet():
+		var b: Vector3 = bogen.blick_richtung()
+		modell.rotation.y = lerp_angle(modell.rotation.y, atan2(b.x, b.z), 1.0 - exp(-18.0 * delta))
+	fuesse.soll = 1.0 if boden and modell.position.y < 0.05 else 0.0
+	rock_hoch = lerpf(rock_hoch, 0.0, 1.0 - exp(-20.0 * delta))
+	for i in rock_ketten:
+		rock_sim.set_gravity(i, 0.35)
+		rock_sim.set_gravity_direction(i, Vector3.DOWN)
+	bogen_ult.takt(delta)
+	if bogen_ult.fertig() or not lebt():
+		_ult_ende()
+
 func _ult_ende() -> void:
 	ult_zeit = 0.0
 	Engine.time_scale = 1.0
 	modell.position.y = 0.0
 	ult_effekt.stopp()
+	if bogen_ult:
+		bogen_ult.stopp()
 
 func angreifen() -> void:
 	if bogen:
@@ -2154,6 +2193,13 @@ func _puppe_bogen(delta: float, s: Node3D, _d: Vector3, flach: Vector3, weit: fl
 	ziel_p += s.velocity * flug * 0.7 + Vector3.UP * (0.5 * BOGEN.PFEIL.SCHWERE * flug * flug) + puppe_streu
 	bogen.ziel = ziel_p
 	var frei := strahl(auge, ziel_p).is_empty()
+	# Goldpfeil (Q): bei freier Sicht aus mittlerer Entfernung; waehrend der Ult zielt sie nur (bogen_ult.gd schiesst)
+	if ult_zeit > 0.0:
+		return Vector3.ZERO
+	if ult_ladung >= ULT_ORBS and frei and weit > 6.0 and weit < 45.0 and dash_zeit <= 0.0:
+		bogen.abbrechen()
+		ulti()
+		return Vector3.ZERO
 	if x_ladung >= X_LADUNG and bogen.x_pfeil == "":
 		x_faehigkeit()
 	if bogen.haelt:
@@ -2282,7 +2328,10 @@ func _physics_process(delta: float) -> void:
 		_grenzen()
 		return
 	if ult_zeit > 0.0:
-		_ult_takt(delta)
+		if bogen_ult:
+			_bogen_ult_takt(delta)
+		else:
+			_ult_takt(delta)
 		_grenzen()
 		return
 	if dash_zeit > 0.0:
@@ -2525,9 +2574,12 @@ func _process(delta: float) -> void:
 	kamera_y = lerpf(kamera_y, p.y, 1.0 - exp(-(16.0 if fliegt else 11.0) * delta))
 	# Beim Sturz in den Abgrund bleibt die Kamera oben und schaut hinterher
 	# Bogen: Rechtsklick = zielen, Kamera rueckt ueber die rechte Schulter und naeher heran
-	var zielt: bool = bogen != null and bogen.zielt and lebt() and ult_zeit <= 0.0
+	# Goldpfeil (Q der Bogenschuetzinnen): beim Verwandeln etwas naeher, beim Zielen ueber die Schulter wie mit Rechtsklick
+	var bu: bool = bogen_ult != null and bogen_ult.laeuft
+	var bu_zielt: bool = bu and bogen_ult.zielt_jetzt()
+	var zielt: bool = bogen != null and lebt() and ((bogen.zielt and ult_zeit <= 0.0) or bu_zielt)
 	schulter = lerpf(schulter, 0.55 if zielt else 0.0, 1.0 - exp(-(10.0 if zielt else 4.0) * delta))
-	var weit_weg: bool = ult_zeit > 0.25 and ult_zeit < 5.0 and ult_effekt.mitte.distance_to(ult_effekt.sie) > 3.0
+	var weit_weg: bool = not bu and ult_zeit > 0.25 and ult_zeit < 5.0 and ult_effekt.mitte.distance_to(ult_effekt.sie) > 3.0
 	ult_hub = lerpf(ult_hub, 1.3 if weit_weg else 0.0, 1.0 - exp(-2.5 * delta))
 	if not abgestuerzt:
 		arm.global_position = Vector3(p.x, kamera_y + 1.45 + modell.position.y * 0.7 + ult_hub, p.z)
@@ -2542,15 +2594,20 @@ func _process(delta: float) -> void:
 	wucht = maxf(0.0, wucht - delta * 6.0)
 	arm.rotation = Vector3(kamera_pitch - 0.012 * wucht * wucht, kamera_yaw, 0.008 * wucht * wucht)
 	# Bei der Ult geht die Kamera zurueck, damit man den ganzen Kreis sieht
-	var in_ult := ult_zeit > 0.25 and ult_zeit < 5.4
+	var in_ult := ult_zeit > 0.25 and ult_zeit < 5.4 and not bu
 	# Bei der Verwandlung und beim Anlegen der Ruestung geht sie nah heran
-	var nah := (ult_zeit > 0.7 and ult_zeit < 1.9) or ult_zeit > 4.55
+	var nah := ((ult_zeit > 0.7 and ult_zeit < 1.9) or ult_zeit > 4.55) and not bu
 	var laenge := zoom + ((-0.5 if nah else 2.8) if in_ult else (0.9 if fliegt else 0.0))
+	var bu_nah: bool = bu and not bu_zielt and bogen_ult.schuss_zeit < 0.0 and ult_zeit > 0.3
+	if bu_nah:
+		laenge = zoom - 0.6
 	if zielt:
 		laenge = maxf(1.5, laenge - 1.4)
-	arm.spring_length = lerpf(arm.spring_length, laenge, 1.0 - exp(-(3.0 if ult_zeit > 0.0 else (9.0 if zielt else 5.0)) * delta))
+	arm.spring_length = lerpf(arm.spring_length, laenge, 1.0 - exp(-(3.0 if ult_zeit > 0.0 and not bu_zielt else (9.0 if zielt else 5.0)) * delta))
 	var im_stoss := spezial_zeit > SPEZIAL.STOSS and spezial_zeit < SPEZIAL.STOSS_ENDE
 	var fov_soll: float = 84.0 if im_stoss else (56.0 if nah else 76.0) if in_ult else (58.0 if spezial_zeit > 0.25 and spezial_zeit < SPEZIAL.STOSS else 65.0)
+	if bu_nah:
+		fov_soll = 58.0
 	if zielt:
 		fov_soll = 48.0 # engerer Blick
 	kamera.fov = lerpf(kamera.fov, fov_soll, 1.0 - exp(-(16.0 if im_stoss else (10.0 if zielt else 7.0)) * delta))
@@ -2783,8 +2840,14 @@ func netz_ereignis(n: String, werte: Array) -> void:
 				_netz_an.x = false
 				power_effekt.sofort_aus()
 			zustand_fx.zuruecksetzen()
-			ult_effekt.start()
-			baum.set("parameters/ult/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
+			if bogen_ult:
+				bogen_ult.start(true) # Goldpfeil: nur die Bilder, der Ablauf folgt ult_zeit aus dem Netz
+			else:
+				ult_effekt.start()
+				baum.set("parameters/ult/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
+		"q_schuss":
+			if bogen_ult:
+				bogen_ult.netz_schuss(werte[0], werte[1], bool(werte[2]))
 		"q_mitte":
 			ult_effekt.mitte_festlegen(werte[0])
 		"x":
@@ -2864,7 +2927,8 @@ func _blitzen(sofort := false) -> void:
 		return
 	_blitz_aus()
 	for m in modell.find_children("*", "MeshInstance3D", true, false):
-		if m.material_overlay == null and m.visible:
+		# Nur der Koerper und was sie traegt (keine Effekt-Flaechen wie das Leuchten am Goldpfeil: die waeren sonst ein Viereck)
+		if m.material_overlay == null and m.visible and not (m.mesh is PrimitiveMesh):
 			m.material_overlay = blitz
 			_blitz_teile.append(m)
 	blitz_kraft = 1.0

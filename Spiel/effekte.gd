@@ -87,8 +87,8 @@ void fragment() {
 	i.global_position = p
 	_ablauf(i, m, dauer)
 
-## Glühende Risse im Boden nach dem Aufprall
-static func risse(wo: Node, p: Vector3, radius: float) -> void:
+## Glühende Risse im Boden nach dem Aufprall (normal: an einer Wand, z. B. beim Goldpfeil)
+static func risse(wo: Node, p: Vector3, radius: float, normal := Vector3.UP) -> void:
 	var m := _shader("risse", """uniform float t = 0.0; uniform float saat = 0.0;
 float h(float x) { return fract(sin(x * 91.7 + saat) * 4375.5); }
 void fragment() {
@@ -113,7 +113,13 @@ void fragment() {
 	m.set_shader_parameter("saat", randf() * 50.0)
 	var i := _platte(wo, Vector2.ONE * radius * 2.0, m, true)
 	i.global_position = p
-	i.rotation.y = randf() * TAU
+	if normal.is_equal_approx(Vector3.UP) or normal.length() < 0.5:
+		i.rotation.y = randf() * TAU
+	else:
+		# liegende Platte (Flaeche +Y) so drehen, dass +Y entlang der Normale zeigt
+		var y := normal.normalized()
+		var x := y.cross(Vector3.UP if absf(y.y) < 0.95 else Vector3.RIGHT).normalized()
+		i.global_basis = Basis(x, y, x.cross(y)).rotated(y, randf() * TAU)
 	_ablauf(i, m, 2.4)
 
 ## Kleiner Krater ohne Leuchten: dunkle Mulde mit Rissen, Steinkranz und etwas Staub

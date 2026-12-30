@@ -121,6 +121,9 @@ func _figur(art: String, p: Vector3) -> void:
 				mats.fill(geist)
 				_koerper(x.mesh, mats, null, 0.0)
 				break
+		# Goldpfeil (Q): Seidenfetzen, Bluetenblaetter und Glut beim Zerspringen (Staub, Aura und Licht haengen schon an der Figur)
+		if fig.bogen_ult:
+			fig.bogen_ult.vorwaermen(lager, p)
 	# Baender, die erst im Kampf Punkte bekommen (Schwertspur, Blitze der Ult)
 	_band(fig.spur.material_override, true, false)
 	_band(u.blitze.material_override, false, true)
