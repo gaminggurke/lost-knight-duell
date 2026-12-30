@@ -286,4 +286,8 @@ Regeln beim Bau:
   - FIGUREN frost: modell frost.glb, koerper Frost, huelle Ärmel, rock_wind, bein_kapsel 0,085; platzhalter und ult_aus sind weg. stoff_daten.gd hat jetzt auch frost.
   - Credits in den Einstellungen: Frostschützin „Blue-Haired Qilin Archer - Image to 3D“ von Jara Ahmed (sketchfab.com/jaraahmed), CC BY 4.0, stark verändert.
   - Tests mit frost grün: test_flamme.gd -- frost (Test gilt jetzt für beide), test_bogen, test_goldpfeil, test_finisher opfer=frost, test_puppe_orbs (Q nach 13,8 s), online (bash Quellen/bau/online.sh test_online_flamme.gd frost). Ruckler: alle Aktionen unter 27 ms. Bilder: bogen_bild, flug_bild, goldpfeil_bild, zustand_bild, dash_bild.
-- Als Nächstes: Phase 3 (Videos, Export, Release).
+- 30.12. Phase 3:
+  - Vorstellungsvideos beider Bogenschützinnen in ~/Videos/Lost-Knight-Duell Tests (Flammenschuetzin_Vorstellung.mp4, Frostschuetzin_Vorstellung.mp4). Aktuelle Spielbilder beider Figuren (Bogen, Flug, Dash, Goldpfeil, Eis/Feuer) in ~/Bilder/Lost-Knight-Duell Bogenschuetzinnen/spiel_<figur>_*.jpg.
+  - Credits vollständig (dac0f3a), in den Einstellungen und in der README. Die Quellen wurden über die öffentliche Sketchfab-Suche gefunden und über die genaue Dreieckszahl bestätigt: Dämonin „Demon Lord Queen - Image to STL - Snapshapy“ von Ines Hart, Flammenschützin „Shrine Maiden Archer - Image to 3D - Snapshapy“ von Yara Visser, Adler „Golden_eagle_rigged_flying“ von iRahulRajput, Karte „Whitechapel city“ von munwar3d. Der Schild „Schild“ von eucocker steht in der glb selbst. Alle sind CC BY 4.0.
+  - Bild-Skripte: Die Prüfung „Spiel läuft“ hielt Zip und Upload für das Spiel. Sie lautet jetzt grep -v -E "pgrep|gh release|zip -q".
+  - Export und Upload ins Release v0.1 (hochladen.sh, ohne Lücke): Linux- und Windows-Zip mit beiden Bogenschützinnen, danach noch einmal mit den Credits.
