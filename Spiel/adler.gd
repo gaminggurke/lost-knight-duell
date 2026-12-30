@@ -4,8 +4,9 @@ extends Node3D
 ## Mit Y greift er ein einziges Mal an: er faengt goldenes Feuer, fliegt eine weite Kurve und stoesst von HINTEN
 ## auf den naechsten Gegner (ein Drittel der Leben). Wer sich rechtzeitig umdreht und das Schild hebt,
 ## laesst ihn am Schild zerprallen. Danach ist er weg bis zur naechsten Runde.
+## Bogenschuetzinnen koennen einen angreifenden Adler abschiessen: ein Pfeiltreffer (pfeil.gd), er trudelt zu Boden.
 ## Online-Duell (sync gesetzt): Der Host bestimmt den Platz und wem er gehoert (der Gast fragt an). Der Angriff
-## fliegt auf beiden Seiten; ob er trifft oder am Schild zerprallt, entscheidet die Seite des Opfers.
+## fliegt auf beiden Seiten; ob er trifft, am Schild zerprallt oder abgeschossen wird, entscheidet die Seite des Opfers.
 
 const TON := preload("res://ton.gd")
 const EFFEKTE := preload("res://effekte.gd")
@@ -23,7 +24,8 @@ const STURZ := 0.55 # Sekunden fuer den letzten Stoss von hinten
 const WARNUNG := 0.5 # erst so kurz vor dem Aufprall wird das Opfer gewarnt (Schrift und Fluegelrauschen)
 const GOLD := Color(1.0, 0.72, 0.22)
 
-enum { WEG, WARTET, FOLGT, ANGRIFF, FERTIG }
+enum { WEG, WARTET, FOLGT, ANGRIFF, FERTIG, ABSTURZ }
+const TREFF_RADIUS := 0.55 # so nah muss ein Pfeil an ihm vorbei, damit er trifft (Spannweite gut 1 m)
 
 var zustand := WEG
 var besitzer: Node = null # jede Kaempferin (spielerin.gd) kann ihn besitzen
@@ -64,6 +66,7 @@ var schrift: Font
 var sync: Node = null # Online-Duell (sync.gd), sonst null
 var urteil := "" # Online: Ergebnis des Aufpralls von der Seite des Opfers
 var angefragt := false # Online (Gast): Rekrutieren schon beim Host angefragt
+var trudeln := 0.0 # Absturz: Drehung um die eigene Achse
 
 # ---------------------------------------------------------------- Aufbau
 func _ready() -> void:
@@ -335,6 +338,76 @@ func rekrutieren(wer: Node) -> bool:
 			hud.melden("Goldener Adler", "Er gehört jetzt dir. Drücke Y: Er stößt von hinten auf den Gegner.")
 	return true
 
+## Greift er gerade diese Kaempferin an? (Uebungsgegnerin: dann lieber abschiessen)
+func greift_an(wen: Node) -> bool:
+	return zustand == ANGRIFF and ziel == wen and vogel.visible
+
+## Ein echter Pfeil (pfeil.gd) fliegt von a nach b. Trifft er den angreifenden Adler (nicht den eigenen), stuerzt der ab.
+## Online meldet das die Seite des Opfers der Besitzerin. Antwort: getroffen?
+func pfeil(a: Vector3, b: Vector3, von: Node) -> bool:
+	if zustand != ANGRIFF or not vogel.visible or von == besitzer or not is_instance_valid(besitzer):
+		return false
+	var d := b - a
+	var t := clampf((pos - a).dot(d) / maxf(d.length_squared(), 1e-8), 0.0, 1.0)
+	var p := a + d * t
+	if p.distance_to(pos) > TREFF_RADIUS:
+		return false
+	if sync:
+		sync.adler_urteil("ab")
+	_abschuss(p, d.normalized() if d.length() > 0.001 else Vector3.DOWN)
+	if von == _spielerin():
+		_melden("Adler abgeschossen!")
+	return true
+
+## Von einem Pfeil getroffen: Federn und Funken, die Glut erlischt, er trudelt zu Boden
+func _abschuss(p: Vector3, r: Vector3) -> void:
+	TON.ort("treffer_schwer", p, -2.0, 1.35)
+	TON.ort("q_bersten", p, -8.0, 1.6, 0.0)
+	TON.ort("fluegel", p, 0.0, 0.6)
+	_stern(p, 2.4, 0.35)
+	_kugelwelle(p, 1.8, 0.3)
+	_federn(p, r, 34, 4.5, 2.4)
+	_funken_kugel(p, 36, 6.0)
+	EFFEKTE.funken(get_parent(), p, -r, Color(1.0, 0.75, 0.3), 24, 10.0, 50.0)
+	_blitz(p, 5.0, 6.0, 0.35)
+	if besitzer == _spielerin():
+		_melden("Dein Adler wurde abgeschossen")
+	zustand = ABSTURZ
+	flug_zeit = 0.0
+	trudeln = 0.0
+	geschw = geschw.limit_length(6.0) * 0.4 + r * 2.5 + Vector3.UP * 1.5
+	for f in flammen:
+		f.emitting = false
+	var tw := create_tween()
+	tw.tween_property(self, "glut_staerke", 0.0, 0.6)
+	tw.parallel().tween_property(licht, "light_energy", 0.0, 0.6)
+	anim.play("Fly", 0.1)
+	flattert = true
+	anim.speed_scale = 2.4
+
+## Absturz: faellt trudelnd, beim Aufschlag ein Wolke aus Federn, dann ist er weg bis zur naechsten Runde
+func _absturz_takt(delta: float) -> void:
+	flug_zeit += delta
+	var alt := pos
+	geschw += Vector3.DOWN * 15.0 * delta
+	pos += geschw * delta
+	trudeln += delta * (7.0 + flug_zeit * 6.0)
+	var flach := Vector3(richtung.x, 0.0, richtung.z)
+	flach = flach.normalized() if flach.length() > 0.05 else Vector3.FORWARD
+	var b := Basis.looking_at(flach, Vector3.UP) * Basis(Vector3.RIGHT, -0.5 - minf(flug_zeit, 1.0) * 0.6) * Basis(Vector3.BACK, trudeln)
+	vogel.global_transform = Transform3D(b, pos)
+	var h := get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(alt, pos + Vector3.DOWN * 0.12, 1))
+	if not h.is_empty() or flug_zeit > 3.0 or pos.y < -8.0:
+		var p: Vector3 = h.position if not h.is_empty() else pos
+		var n: Vector3 = h.normal if not h.is_empty() else Vector3.UP
+		TON.ort("landung", p, -6.0, 1.3)
+		_federn(p, n, 18, 2.5, 1.8)
+		_funken_kugel(p, 24, 3.5)
+		_bodenring(p, 1.6)
+		zustand = FERTIG
+		vogel.visible = false
+		_glut_aus(true)
+
 ## Taste Y: einmaliger Angriff auf den naechsten Gegner
 func angreifen() -> bool:
 	if zustand != FOLGT or not is_instance_valid(besitzer) or not besitzer.lebt():
@@ -405,6 +478,11 @@ func _process(delta: float) -> void:
 		return
 	if zustand != WARTET and not is_instance_valid(besitzer):
 		zuruecksetzen()
+		return
+	if zustand == ABSTURZ:
+		_absturz_takt(delta)
+		_spuren_zeichnen(delta, false)
+		glut.set_shader_parameter("staerke", glut_staerke)
 		return
 	var blick := richtung
 	var schlagen := false
@@ -493,6 +571,10 @@ func _warnen() -> bool:
 
 ## Ablauf des Angriffs. Antwort: schlaegt er gerade mit den Fluegeln?
 func _angriff_takt(delta: float) -> bool:
+	if urteil == "ab":
+		# Online: auf der Seite des Opfers abgeschossen
+		_abschuss(pos, geschw.normalized() if geschw.length() > 0.1 else Vector3.DOWN)
+		return false
 	flug_zeit += delta
 	if not is_instance_valid(ziel) or not ziel.lebt():
 		_verpuffen()

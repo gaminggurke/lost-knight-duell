@@ -41,6 +41,7 @@ var glitzer: CPUParticles3D # Goldpfeil: goldene Funken entlang der Bahn
 var _durch: Array = [] # geschuetzte Kaempferinnen (Startschutz, Dash): durch sie fliegt er hindurch
 var _durch_rids: Array[RID] = []
 var orbs: Node = null
+var adler: Node = null # adler.gd: ein echter Pfeil holt einen angreifenden Adler herunter
 
 ## Pfeil-Netz je Figur (Schaft, Spitze, Federn), mit der Spitze im Ursprung, Schaft entlang +Z
 static func netz(schaft: Color, federn: Color, glut := 0.0, glut_farbe := Color.WHITE) -> Mesh:
@@ -153,6 +154,8 @@ func starten(s: Node3D, p: Vector3, geschw: Vector3, a: String, sk: int, kk: int
 	schaden = sk
 	kopf_schaden = kk
 	echt = ist_echt
+	if echt and is_instance_valid(s) and s.get_parent():
+		adler = s.get_parent().get_node_or_null("Adler")
 	top_level = true
 	physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	koerper = MeshInstance3D.new()
@@ -263,6 +266,10 @@ func _physics_process(delta: float) -> void:
 	var b := a + v * delta
 	# Orbs sammeln nur die normalen Pfeile (der Goldpfeil soll nicht an einem Orb verpuffen)
 	if echt and art != "gold" and orbs and is_instance_valid(orbs) and orbs.has_method("pfeil") and orbs.pfeil(a, b, schuetzin):
+		_verpuffen(b)
+		return
+	# Angreifender Adler: ein Treffer holt ihn herunter. Der Pfeil bleibt in ihm, der Goldpfeil fliegt weiter.
+	if echt and adler and is_instance_valid(adler) and adler.pfeil(a, b, schuetzin) and art != "gold":
 		_verpuffen(b)
 		return
 	var q := PhysicsRayQueryParameters3D.create(a, b, 1 | 2)

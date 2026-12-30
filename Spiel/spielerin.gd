@@ -2185,9 +2185,34 @@ func _puppe_kampf(delta: float) -> Vector3:
 var puppe_spannt := 0.0 # so lange spannt sie noch
 var puppe_kopf := false # zielt diesmal auf den Kopf
 var puppe_streu := Vector3.ZERO
+var puppe_adler := 0 # Adler greift sie an: 0 noch offen, 1 sie schiesst ihn ab, 2 sie bemerkt ihn nicht
 func _puppe_bogen(delta: float, s: Node3D, _d: Vector3, flach: Vector3, weit: float):
 	bogen.ziel_von_aussen = true
 	var auge := global_position + Vector3.UP * 1.45
+	# Greift sie ein Adler an, schiesst sie ihn meistens ab (kurz gespannt, mit Vorhalt), sobald sie ihn sieht
+	var ad: Node = get_parent().get_node_or_null("Adler")
+	var adler_kommt: bool = ad != null and ad.greift_an(self)
+	if not adler_kommt:
+		puppe_adler = 0
+	elif puppe_adler == 0:
+		puppe_adler = 1 if randf() < 0.5 else 2
+		puppe_streu = Vector3(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0), randf_range(-1.0, 1.0)) * 0.6 # trifft nicht immer
+	if adler_kommt and puppe_adler == 1 and ult_zeit <= 0.0 and float(ad.flug_zeit) > 0.5:
+		var ap: Vector3 = ad.pos
+		var zp: Vector3 = ap + ad.geschw * (auge.distance_to(ap) / 38.0) + puppe_streu
+		if strahl(auge, zp).is_empty():
+			var dz := zp - global_position
+			kamera_yaw = atan2(-dz.x, -dz.z)
+			bogen.ziel = zp
+			if bogen.haelt:
+				puppe_spannt -= delta
+				if puppe_spannt <= 0.0:
+					bogen.spannen(false)
+					puppe_pause = 0.3
+			elif bogen.nachlegen <= 0.0 and dash_zeit <= 0.0:
+				bogen.spannen(true)
+				puppe_spannt = randf_range(0.25, 0.4)
+			return Vector3.ZERO
 	var ziel_p: Vector3 = s.kopf_mitte() if puppe_kopf else s.global_position + Vector3.UP * 1.15
 	var flug := auge.distance_to(ziel_p) / 45.0
 	ziel_p += s.velocity * flug * 0.7 + Vector3.UP * (0.5 * BOGEN.PFEIL.SCHWERE * flug * flug) + puppe_streu
