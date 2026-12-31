@@ -31,11 +31,11 @@ ao=bpy.data.objects['Skelett']; fr=bpy.data.objects['Frost']; me=fr.data; uk=bpy
 def ss(t): t=np.clip(t,0,1); return t*t*(3-2*t)
 bk=lambda n: np.array(ao.data.bones[n].head_local)
 C0=np.array([0.0,-0.10])        # Mitte fuer Winkel (wie die Rock-Ketten in frost_rig.py), 0 Grad = vorn (-Y), 90 = ihre linke Seite (+X)
-TH_L,TH_R=115.0,255.0           # Seitenraender von L am Becken (Haut der Hueftfenster reicht links bis ~110, rechts ist dort Blau)
+TH_L,TH_R=121.0,249.0           # Seitenraender von L am Becken (Haut der Hueftfenster reicht links bis ~110, rechts ist dort Blau); 31.12.: 6 Grad Ueberlappung, damit die Kante im Sprint nicht vom Hautfenster abreisst
 PSI_E=100.0                     # an den Oberschenkeln: L bis 100 Grad von hinten um die Beinachse
 Z_TOP,Z_BOT=1.00,0.71           # oben unter den Rockansaetzen (rock*_0 bei 0,98), unten auf den Oberschenkeln
 Y_SCH=-0.165                    # Schritt: vorn davon bleibt der Body (Schrittpunkt bei y -0,162)
-MARGE,MARGE_R,BLEND=.015,.009,.035
+MARGE,MARGE_R,BLEND=.015,.009,.055  # BLEND 31.12. breiter: Gewichts-Uebergang zur alten Flaeche sanfter (keine Naht im Sprint)
 Z_FEST=.93                      # darueber liegen die Rockansaetze fest auf dem Koerper (Gewichte rock* erst ab 0,90-0,98)
 UEBER,UNTER,ROCK_ABST=.0008,.0018,.004
 RAU_PO=.55; DUNKEL_INNEN=.80
@@ -45,7 +45,7 @@ stat={}
 # Becken: Winkel um C0 zwischen TH_L und TH_R. Beine: Rueckseite (bis PSI_E von hinten um die Beinachse) oder, wo sich die Oberschenkel beruehren
 # (ab Z_M), zum anderen Bein hin (bis PSI_M), damit beide Innenseiten dort ganz neu sind. Welches Bein: Gewichte thigh/shin (sel), sonst Abstand.
 # Schritt: zwischen den Beinachsen hinter Y_SCH; vorn im Schritt (ab Z_MID) bleibt der Body.
-D_K=.02; Z_M=(.745,.775); W_SCH=.05; Z_SCH=(.78,.93); Z_MID=.82
+D_K=.006; Z_M=(.745,.775); W_SCH=.05; Z_SCH=(.78,.93); Z_MID=.82  # D_K 31.12.: L reicht innen bis 6 mm ans andere Bein (sonst alte Hautflaechen am Innenschenkel sichtbar)
 A_R,B_R=bk('thighR'),bk('shinR'); A_L,B_L=bk('thighL'),bk('shinL')
 def feld(P,sel=None):
     x,y,z=P.T
@@ -394,6 +394,11 @@ kA=KDTree(int(vbleib.sum()))
 for i in np.nonzero(vbleib)[0]: kA.insert(P[i],int(i))
 kA.balance()
 GW=[]; wG=wR.copy(); n_fremd=0
+# Schritt-Bruecke: bei Frost NICHT umgewichtet (31.12. geprueft: Becken-Unterseite und Schenkelwurzeln der
+# gekreuzten Beine lassen sich in Ruhelage nicht sauber trennen; falsche Zuordnung reisst die Schenkel auf).
+# Stattdessen greifen hier D_K (L reicht innen weiter), TH-Ueberlappung und der breitere BLEND-Uebergang.
+fb=np.zeros(nL)
+print('UR Schritt-Bruecke: Punkte Faktor>0',int((fb>0).sum()),'voll',int((fb>=.99).sum()))
 def _selw(w):
     r_=w.get('thighR',0)+w.get('shinR',0); l_=w.get('thighL',0)+w.get('shinL',0)
     return r_/(r_+l_) if r_+l_>.15 else np.nan
@@ -408,6 +413,11 @@ for k in range(nL):
             for g,x in altgew(i).items(): wd[g]=wd.get(g,0)+x*q
         sd=sum(wd.values()) or 1; wd={g:x/sd for g,x in wd.items()}
         w={g:(1-a)*w.get(g,0)+a*wd.get(g,0) for g in set(w)|set(wd)}
+    if fb[k]>0:
+        pel={g:WU[k].get(g,0.0) for g in ('hips','spine','chest')}; sp_=sum(pel.values())
+        pel={g:(x/sp_ if sp_>.05 else 0.0) for g,x in pel.items()}
+        if sp_<=.05: pel={'hips':.55,'spine':.45}
+        w={g:(1-fb[k])*w.get(g,0)+fb[k]*pel.get(g,0) for g in set(w)|set(pel)}
     gs=sorted(((x,g) for g,x in w.items() if x>1e-4),reverse=True)[:4]; s=sum(x for x,_ in gs) or 1
     GW.append({g:x/s for x,g in gs})
 print('UR Gewichte: Randpunkte mit alten Gewichten',int((wG>0).sum()),'ohne passenden alten Nachbarn (anderes Bein)',n_fremd)

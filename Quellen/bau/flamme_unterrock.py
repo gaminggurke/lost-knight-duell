@@ -360,9 +360,20 @@ def kd_aus(vs):
 obi_v=[v for v in bm.verts if any(f[ll]==K['rumpf'] for f in v.link_faces) and not any(dl in () for _ in ()) and sum(w for gidx,w in v[dl].items() if gn[gidx].startswith('rock'))<.01 and v.co.z>1.0]
 KO=kd_aus(obi_v)
 ft=ss((Q[:,2]-1.03)/.05)
+# Schritt-Bruecke (31.12.): die vordere Mitte unten (Scham, zwischen den Schenkeln) traegt im Ult-Rig je nach
+# Seite thighR ODER thighL; beim Sprinten reisst sie mittig auseinander und haengt als heller eckiger Keil
+# zwischen den Schenkeln. Sie gehoert zum Becken: Gewichte dort weich auf hips/spine umstellen.
+fb=ss((.065-np.abs(Q[:,0]))/.02)*ss((.02-Q[:,1])/.03)*ss((Q[:,1]+.20)/.03)*ss((.88-Q[:,2])/.04)*ss((-NU[vi,2]-.15)/.25)  # nur Unterseite (Normale abwaerts), nicht Frontschenkel
+print('UR Schritt-Bruecke: Punkte mit Faktor>0',int((fb>0).sum()),'voll',int((fb>=.99).sum()),'z-Bereich %.2f-%.2f'%(Q[fb>0,2].min(),Q[fb>0,2].max()) if (fb>0).any() else '-')
 GW=[]
 for k,j in enumerate(vi):
     w={gi[gu[g]]:float(WU[j,g]) for g in np.nonzero(WU[j]>1e-4)[0]}
+    if fb[k]>0:
+        pel={gi[g]:float(WU[j,gu.index(g)]) for g in ('hips','spine','chest') if g in gu}
+        sp=sum(pel.values())
+        pel={g_:(x/sp if sp>.05 else (.55 if gu[g_]=='hips' else .45 if gu[g_]=='spine' else 0.0)) for g_,x in pel.items()}
+        if sp<=.05: pel={gi['hips']:.55,gi['spine']:.45}
+        w={g_:(1-fb[k])*w.get(g_,0)+fb[k]*pel.get(g_,0) for g_ in set(w)|set(pel)}
     f_=ft[k]
     if f_>0:
         co,i,dd=KO.find(Q[k]); wf_={g_:x for g_,x in obi_v[i][dl].items()}
