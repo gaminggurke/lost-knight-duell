@@ -24,7 +24,8 @@ ao=bpy.data.objects['Skelett']; fr=bpy.data.objects['Frost']; me=fr.data
 BUND=.007        # Breite Strumpf-Buendchen (m)
 SAUM=.004        # Breite V-Saum
 STRUMPF_TIEF=.16 # so weit unter der Kante wird der Strumpf-Atlas bereinigt
-HAUT_HOCH=.14    # so weit ueber der Kante wird der Haut-Atlas bereinigt
+HAUT_HOCH=.14    # so weit ueber der Kante wird der Haut-Atlas bereinigt (nur vorn)
+HAUT_PHI=70.0    # 'vorn' um die Beinachse (Grad)
 V_ZMAX=1.06
 AUFLAGE_TIEF=.035 # so tief darf die Koerperflaeche unter einer Auflage liegen
 V_RAU=.55      # Rauheit an der V-Spitze (kein Lackglanz)
@@ -286,12 +287,18 @@ ZONE[reg&(d<0)&(d>=-BUND)]=4
 ob=reg&(d>=0)
 inv=ob&(vi>0)&(FC[:,2]>T[2]-.004)&(FC[:,2]<V_ZMAX)&(FC[:,1]<T[1]+.06)
 ZONE[inv&(vi<=SAUM)]=5; ZONE[inv&(vi>SAUM)]=3
-ZONE[ob&~inv&(d<HAUT_HOCH)&(FC[:,2]<V_ZMAX)]=1
+# Haut nur vorn (|phi|<HAUT_PHI um die Beinachse): seitlich ueber dem Strumpf und an der Huefte liegt das Seitenteil des
+# Anzugs, das darf nicht zu Haut werden (Regression f0318fe: hautfarbener Streifen/Flecken an der Hueftseite)
+legF=bein_von(FC,(GWr,GWl)); phiF=np.zeros(len(FC))
+for s_ in 'RL':
+    _,ph_,_=achs_lage(FC,s_); phiF=np.where(legF==s_,ph_,phiF)
+vorn_=np.abs(phiF)<HAUT_PHI
+ZONE[ob&~inv&(FC[:,2]<V_ZMAX)&vorn_&(d<HAUT_HOCH)]=1
 # Aufgelegte Strumpf-/Zierschicht oberhalb der Kante entfernen: Flaechen der Hautzone, unter denen (gegen die Normale, 0,3-9 mm)
 # eine gleich gerichtete Koerperflaeche liegt; die Schicht endet damit genau an der Schnittlinie (Strumpfkante mit Buendchen),
 # darunter liegt die Haut des Koerpers (ebenfalls Hautzone).
 bvB=BVHTree.FromBMesh(bm); weg=[]
-for i in np.nonzero((ZONE==1)&(d>.0005)&(d<.08))[0]:
+for i in np.nonzero((ZONE==1)&(d>.0005)&(d<.08)&vorn_)[0]:
     f=bm.faces[int(i)]; n=f.normal; o=f.calc_center_median()-n*.0003
     h=bvB.ray_cast(o,-n,AUFLAGE_TIEF)
     if h[0] is not None and h[2]!=f.index and bm.faces[h[2]].normal.dot(n)>.3 and MI[h[2]]==0 and ZONE[h[2]]!=2: weg.append(int(i))
