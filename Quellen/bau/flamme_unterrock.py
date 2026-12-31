@@ -13,6 +13,13 @@
 # - neu, Material Rock_Innen: die Innenseite des Rocks (umgedrehte Kopie der Rockflaechen, INNEN mm nach innen, dieselben Gewichte),
 #   roter Stoff, etwas dunkler als aussen, zum Bund hin dunkler; offene Raender sind mit der Aussenseite verbunden.
 # Der zweite Skin (UltKoerper, UltRest), die Rock-Knochen und alle anderen Netze bleiben unveraendert.
+# Po (31.12., Vorbild Ritterin): die Po-Form kommt unveraendert vom Ult-Koerper. Frueher wurde die Ult-Haut bis 12 cm ueber dem Strumpfband
+# auf die (klumpige, 12-24 mm duennere) alte Beinflaeche gelegt und 8 cm weit uebergeblendet: das hat Unterpo und Gesaessfalte plattgedrueckt.
+# Jetzt: angelegt wird nur das Band selbst (ANL_OBEN 1,5 cm), darueber wird der Oberschenkel radial um die Beinachse auf die alte Dicke
+# geschrumpft (je 10 Grad, nach oben bis RAMPE auslaufend); am Band tragen die Punkte die Gewichte des Strumpfs (BAND_W); der hintere Schritt
+# wird geglaettet, Form und Gewichte (SCHRITT_GL); das Wegdruecken unter dem Rock wird breit verteilt (WEIT), ohne Dellen in den Backen;
+# hinten eine Gesaessfalte (FALTE, FALTE_H ueber dem Schnitt): der Schenkel darunter wird radial schlanker, die Backe haengt ueber.
+# Alle Werte lassen sich zum Vergleich per Umgebung UR_<NAME> setzen (alter Stand: UR_ANL_OBEN=.12 UR_RADIAL=0 UR_SCHRITT_GL=0 UR_BAND_W=0 UR_WEIT=0).
 import bpy, bmesh, sys, os, math, numpy as np
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
@@ -27,6 +34,9 @@ ZOBEN=1.10                   # Oberkante des neuen Bereichs (unter dem Obi)
 UNTER=.02                    # so weit reicht die neue Haut unter das Strumpfband
 INNEN=.001                   # Abstand der Rock-Innenseite
 cx,cy=0.0,-.045              # Hueftachse (wie die Rockketten in flamme_rig.py)
+ANL_OBEN=float(os.environ.get('UR_ANL_OBEN','.015'))   # so weit ueber dem Schnitt wird die Ult-Haut auf die alte Beinflaeche gelegt
+UEBERG=float(os.environ.get('UR_UEBERG','.08'))       # Uebergang (Weg ueber die Flaeche) von dort in die Form des Ult-Koerpers
+RADIAL=os.environ.get('UR_RADIAL','1')=='1'; SCHRITT_GL=int(os.environ.get('UR_SCHRITT_GL','40')); BAND_W=os.environ.get('UR_BAND_W','1')=='1'; WEIT=int(os.environ.get('UR_WEIT','12')); FALTE=float(os.environ.get('UR_FALTE','.012')); FALTE_H=float(os.environ.get('UR_FALTE_H','.055')); FALTE_W=float(os.environ.get('UR_FALTE_W','.012')); RAMPE=float(os.environ.get('UR_RAMPE','.10'))
 def ss(t): t=np.clip(t,0,1); return t*t*(3-2*t)
 def lin(c): c=np.asarray(c,float); return np.where(c<=.04045,c/12.92,((c+.055)/1.055)**2.4)
 def segd(P,a,b): q=b-a; t=np.clip(((P-a)@q)/(q@q),0,1); return np.linalg.norm(P-a-t[:,None]*q,axis=1)
@@ -153,7 +163,7 @@ print('UR Hautproben (in Ruhe sichtbare Haut, die wegfaellt)',len(ref),'von',len
 # alte Beinflaeche am Strumpfband (fuer das Anlegen der neuen Haut): Bein-Flaechen bis 7 cm ueber und 5 cm unter dem Schnitt, ohne Klumpen
 BVB={}
 for s,li in (('R',K['beinR']),('L',K['beinL'])):
-    ds_=schnitt_abst(fc,s); k0=np.nonzero((lab==li)&(ds_>-.12)&(ds_<.05))[0]; k=k0[sichtbar(k0)|(ds_[k0]>-.004)]
+    ds_=schnitt_abst(fc,s); k0=np.nonzero((lab==li)&(ds_>-ANL_OBEN)&(ds_<.05))[0]; k=k0[sichtbar(k0)|(ds_[k0]>-.004)]
     print('UR alte Beinflaeche',s,'Flaechen',len(k0),'sichtbar oder Band',len(k))
     bmB=bmesh.new(); bmB.from_mesh(me); bmesh.ops.delete(bmB,geom=[f for f in bmB.faces if f.index not in set(k.tolist())],context='FACES'); BVB[s]=BVHTree.FromBMesh(bmB); bmB.free()
 
@@ -259,6 +269,17 @@ def glaetten(F,it,fest=None):
         F=np.where(fest[:,None],F,G) if fest is not None else G
     return F
 
+# ---------------------------------------------------------------- 5b. Schritt hinten (Damm, untere Pospalte): die MakeHuman-Details dort (Falten, Scham-Raender) liegen beim Laufen
+# als unruhige Fetzen zwischen den Schenkeln. Weich glaetten (Laplace, dann Taubin gegen Schwund), nach aussen auslaufend.
+if SCHRITT_GL>0:
+    wS=ss((.055-np.abs(Q[:,0]))/.03)*ss((.885-Q[:,2])/.05)*ss((Q[:,1]-(-.06))/.04)
+    rS=np.nonzero(wS>0)[0]; wr_=wS[rS]
+    for _ in range(SCHRITT_GL):
+        G=np.array([Q[nb[k]].mean(0) for k in rS]); Q[rS]+=(G-Q[rS])*(wr_*.5)[:,None]
+    for _ in range(15):
+        G=np.array([Q[nb[k]].mean(0) for k in rS]); Q[rS]+=(G-Q[rS])*(wr_*.5)[:,None]
+        G=np.array([Q[nb[k]].mean(0) for k in rS]); Q[rS]+=(G-Q[rS])*(wr_*-.53)[:,None]
+    print('UR Schritt hinten geglaettet: Punkte',len(rS),'Runden',SCHRITT_GL)
 # ---------------------------------------------------------------- 6. Form: wo in Ruhe ihre Beine zu sehen sind (Oberschenkel unter dem Rock, Strumpfband) genau auf
 # die alte Beinflaeche: naechster Punkt der alten Flaeche (senkrecht darunter, nicht ihr Rand), 0,8 mm darunter, unter dem Strumpfband 1,5 mm;
 # daneben auf 4 cm (Weg ueber die Flaeche) weich in die Form des Ult-Koerpers.
@@ -284,10 +305,46 @@ for _ in range(60):
     if np.array_equal(neu_,weg): break
     weg,nah=neu_,nn_
 # Uebergang 8 cm und stark geglaettet (mit 4 cm gab es am unteren Po eine sichtbare Delle ueber dem Strumpfband)
-fo=np.where(hat,1.0,ss(1-weg/.08))
+fo=np.where(hat,1.0,ss(1-weg/UEBERG))
 O2=np.where(hat[:,None],OFF,OFF[nah]*fo[:,None]); O2=glaetten(O2,10,hat)
+if RADIAL:
+    # Oberschenkel radial (um die Beinachse) auf die Dicke der alten Beine am Strumpfband: je 10 Grad die mittlere radiale Verschiebung
+    # der angelegten Punkte, nach oben (Abstand ueber dem Schnitt) weich auslaufend bis RAMPE. Der Po darueber behaelt die Ult-Form.
+    O2=OFF.copy()
+    for s,si in (('R',0),('L',1)):
+        e=EB[s]; m=np.nonzero(sQ==si)[0]; q=Q[m]-e['a']; tt=q@e['ax']; rv=q-np.outer(tt,e['ax']); rr=np.linalg.norm(rv,axis=1); rd=rv/np.maximum(rr,1e-6)[:,None]
+        ph=phi_von(Q[m],e); hm=hat[m]; dr=np.einsum('ij,ij->i',OFF[m],rd); bi=(ph//10).astype(int)%36
+        DR=np.array([np.median(dr[hm&(bi==b)]) if (hm&(bi==b)).sum()>3 else np.nan for b in range(36)])
+        ok_=np.isfinite(DR); DR=np.interp(np.arange(36),np.arange(36)[ok_],DR[ok_],period=36)
+        for _ in range(2): DR=(np.roll(DR,1)+2*DR+np.roll(DR,-1))/4
+        x_=ph/10.0; i0=np.floor(x_).astype(int)%36; fr=x_-np.floor(x_); dphi=DR[i0]*(1-fr)+DR[(i0+1)%36]*fr
+        da=-schnitt_abst(Q[m],s); f=ss(1-np.maximum(da,0)/RAMPE)
+        O2[m]=np.where(hm[:,None],OFF[m],rd*(dphi*f)[:,None])
+        print('UR Radial',s,'Schrumpfung mm je 30 Grad',np.round(DR[::3]*1000,1).tolist())
+    O2=glaetten(O2,6,hat)
 Q=Q+O2
+if FALTE>0:
+    # Gesaessfalte: der Ult-Oberschenkel waechst hinten vom Strumpfband bis unter die Backe wie ein Kegel (keine Falte). Hinten (um die
+    # Rueckseite +-70 Grad, weich auslaufend) wird er radial schlanker: vom Band (1 cm darueber 0) bis zur Falte FALTE_H ansteigend auf
+    # FALTE, darueber auf FALTE_W wieder 0 - die Backe haengt ueber, darunter ein schlanker Schenkel.
+    for s,si in (('R',0),('L',1)):
+        e=EB[s]; m=np.nonzero(sQ==si)[0]; q=Q[m]-e['a']; tt=q@e['ax']; rv=q-np.outer(tt,e['ax']); rr=np.linalg.norm(rv,axis=1); rd=rv/np.maximum(rr,1e-6)[:,None]
+        pb=float(phi_von((e['a']+np.array([0,.1,0]))[None],e)[0]); dph=np.abs((phi_von(Q[m],e)-pb+180)%360-180); da=-schnitt_abst(Q[m],s)
+        g=np.where(da<FALTE_H,ss((da-.01)/(FALTE_H-.01))**1.5,ss(1-(da-FALTE_H)/FALTE_W))*ss((75-dph)/35)
+        Q[m]-=rd*(FALTE*g)[:,None]
+        print('UR Gesaessfalte',s,'Punkte',int((g>.01).sum()),'max mm %.1f'%(FALTE*g.max()*1000))
+    Q=glaetten(Q,2,hat)
+# Streifen knapp ueber dem Strumpfband glaetten (die alte Beinflaeche ist dort unruhig; das Band selbst, bis 3 mm darueber, bleibt fest)
+daQ=np.where(sQ==0,-schnitt_abst(Q,'R'),-schnitt_abst(Q,'L')); wQ=ss((daQ-.003)/.008)*ss((.05-daQ)/.015); rQ=np.nonzero(wQ>0)[0]
+for _ in range(12):
+    G=np.array([Q[nb[k]].mean(0) for k in rQ]); Q[rQ]+=(G-Q[rQ])*(wQ[rQ]*.5)[:,None]
+    G=np.array([Q[nb[k]].mean(0) for k in rQ]); Q[rQ]+=(G-Q[rQ])*(wQ[rQ]*-.53)[:,None]
+print('UR Streifen ueber dem Band geglaettet: Punkte',len(rQ))
 ol=np.linalg.norm(OFF[hat],axis=1) if hat.any() else np.zeros(1)
+_dq=np.where(sQ==0,schnitt_abst(Q-O2,'R'),schnitt_abst(Q-O2,'L')); _sg=np.einsum('ij,ij->i',OFF,NQ)
+for _a,_b in ((-.15,-.08),(-.08,-.04),(-.04,-.02),(-.02,0),(0,.03)):
+    _m=hat&(_dq>=_a)&(_dq<_b)
+    if _m.any(): print('UR Anlegen ueber Schnitt %.0f..%.0f cm: Punkte %d, Normalabstand mm p5/50/95'%(-_b*100,-_a*100,_m.sum()),np.round(np.percentile(_sg[_m]*1000,[5,50,95]),1).tolist())
 print('UR Anlegen an die alte Beinflaeche: Punkte',int(hat.sum()),'Verschiebung mm median %.2f max %.2f, Uebergang bis 8 cm: Punkte %d'%(np.median(ol)*1000,ol.max()*1000,int(((fo>0)&~hat).sum())))# b) unter Rock und Obi: aussen liegt das verbliebene Netz (Rock, Rumpf, ohne helle Reste). Fuer jeden Hautpunkt wird waagerecht von
 # aussen zur Hueftachse gestrahlt und die erste von aussen sichtbare Huelle mit Normale zur Hueftachse hin gesucht; liegt die Haut
 # ausserhalb, wird sie nur radial (in der XY-Ebene, Hoehe und Winkel bleiben) dahinter gezogen: 6 mm hinter Rock, 3,3 mm hinter Rumpf/Obi.
@@ -341,14 +398,32 @@ for k in range(len(vi)):
     if c is None: continue
     R,kd=c; m=.006 if kd==0 else .0033
     t_raw[k]=max(0.0,rq[k]-(R-m))
-t=np.where(hat,0.0,t_raw)
+t=np.where(hat,0.0,t_raw); t_eng=None
+if WEIT>0:
+    t_eng=t.copy()
+    for _ in range(24):
+        g=np.array([t_eng[x].mean() if len(x) else t_eng[k] for k,x in enumerate(nb)]); t_eng=np.where(hat,0.0,np.maximum(t_raw,.5*t_eng+.5*g))
+    # gross verteilen: erst ausdehnen (Maximum der Nachbarn), dann ebenso weit glaetten -> breite flache Mulde statt Delle
+    for _ in range(WEIT): t=np.where(hat,0.0,np.array([max(t[k],t[x].max()) if len(x) else t[k] for k,x in enumerate(nb)]))
+    for _ in range(2*WEIT):
+        g=np.array([t[x].mean() if len(x) else t[k] for k,x in enumerate(nb)]); t=np.where(hat,0.0,.5*t+.5*g)
 for _ in range(24):
     g=np.array([t[x].mean() if len(x) else t[k] for k,x in enumerate(nb)])
     t=np.where(hat,0.0,np.maximum(t_raw,.5*t+.5*g))
+if t_eng is not None:
+    mW=ss((Q[:,1]-(cy-.07))/.04); t=mW*t+(1-mW)*t_eng  # breit ueberall ausser vorn am Bauch (dort eng wie bisher)
+_b=(t_raw>.002)&(Q[:,1]>cy); print('UR Rock-Druck hinten >2 mm: Punkte',int(_b.sum()),'z',np.round(np.percentile(Q[_b,2],[5,50,95]),3).tolist() if _b.any() else '-','x',np.round(np.percentile(Q[_b,0],[5,50,95]),3).tolist() if _b.any() else '-')
 mr=(~hat)&(Q[:,2]>.84)&(Q[:,2]<.99)
 print('UR Unter Rock/Obi: roh >0',int((t_raw>0).sum()),'max %.1f mm'%(t_raw.max()*1000),'weich >0',int((t>0).sum()),'max %.1f mm'%(t.max()*1000),'Ruecken p50/95/max',np.round(np.percentile(t[mr&(Q[:,1]>0)]*1000,[50,95,100]),1).tolist(),'vorn',np.round(np.percentile(t[mr&(Q[:,1]<=0)]*1000,[50,95,100]),1).tolist(),'Taille max %.1f mm'%(t[(~hat)&(Q[:,2]>=1.0)].max()*1000))
 fac=np.where(rq>1e-9,np.clip((rq-t)/np.maximum(rq,1e-9),0,1),1.0)
 Q[:,0]=cx+(Q[:,0]-cx)*fac; Q[:,1]=cy+(Q[:,1]-cy)*fac
+if os.environ.get('UR_PROFIL')=='1':
+    for s,si in (('R',0),('L',1)):
+        e=EB[s]; m=np.nonzero(sQ==si)[0]; q=Q[m]-e['a']; tt=q@e['ax']; rv=q-np.outer(tt,e['ax']); rr=np.linalg.norm(rv,axis=1)
+        pb=float(phi_von((e['a']+np.array([0,.1,0]))[None],e)[0]); ph=phi_von(Q[m],e); da=-schnitt_abst(Q[m],s)
+        for off_ in (-40,-20,0,20,40):
+            k=np.abs((ph-pb-off_+180)%360-180)<8
+            print('UR PROFIL',s,'phi %+d'%off_,' '.join('%d:%.1f'%(d,np.median(rr[k&(np.abs(da*100-d)<.5)])*100) for d in range(-1,16) if (k&(np.abs(da*100-d)<.5)).sum()>2))
 # ---------------------------------------------------------------- 7. Gewichte: Ult-Beinbindung beibehalten, unter dem Obi weich in die Gewichte des Rumpfs
 for g in gu:
     if g not in fl.vertex_groups: fl.vertex_groups.new(name=g)
@@ -380,6 +455,38 @@ for k,j in enumerate(vi):
         w={g_:(1-f_)*w.get(g_,0)+f_*wf_.get(g_,0) for g_ in set(w)|set(wf_)}
     top=sorted(w.items(),key=lambda x:-x[1])[:4]; sm=sum(x for _,x in top)
     GW.append({g_:x/sm for g_,x in top if x>1e-4})
+if BAND_W:
+    # am Strumpfband die Gewichte des Strumpfs (naechster Punkt der alten Beinflaeche), damit die Haut darunter beim Laufen im Strumpf bleibt
+    for s_,si in (('R',0),('L',1)):
+        bvs=[v for v in bm.verts if any(f[ll]==K['bein'+s_] for f in v.link_faces) and abs(float(schnitt_abst(np.array(v.co[:])[None],s_)[0]))<.04]
+        KB=kd_aus(bvs); m_=np.nonzero(sQ==si)[0]; da_=-schnitt_abst(Q[m_],s_); fbw=ss((.06-da_)/.06)
+        for k,f_ in zip(m_,fbw):
+            if f_<=0: continue
+            co,i,dd=KB.find(Q[k]); wb_={g_:x for g_,x in bvs[i][dl].items()}; w=GW[k]
+            w={g_:(1-f_)*w.get(g_,0)+f_*wb_.get(g_,0) for g_ in set(w)|set(wb_)}
+            top=sorted(w.items(),key=lambda x:-x[1])[:4]; sm=sum(x for _,x in top); GW[k]={g_:x/sm for g_,x in top if x>1e-4}
+        print('UR Strumpfband-Gewichte',s_,'Punkte',int((fbw>0).sum()))
+    # danach raeumlich glaetten (Band bis 8 cm darueber), sonst knittert die Haut beim Anheben des Schenkels
+    daB=np.where(sQ==0,-schnitt_abst(Q,'R'),-schnitt_abst(Q,'L')); wB=ss((.08-daB)/.03)*ss((daB+.01)/.01); rB=np.nonzero(wB>0)[0]
+    gl_=sorted({g_ for w in GW for g_ in w}); gix={g_:i for i,g_ in enumerate(gl_)}; WM=np.zeros((len(GW),len(gl_)))
+    for k,w in enumerate(GW):
+        for g_,x in w.items(): WM[k,gix[g_]]=x
+    for _ in range(15):
+        G=np.array([WM[nb[k]].mean(0) for k in rB]); WM[rB]+=(G-WM[rB])*(wB[rB]*.6)[:,None]
+    for k in rB:
+        top=np.argsort(-WM[k])[:4]; sm=WM[k,top].sum(); GW[k]={gl_[j]:float(WM[k,j]/sm) for j in top if WM[k,j]>1e-4}
+    print('UR Band-Gewichte geglaettet: Punkte',len(rB))
+if SCHRITT_GL>0:
+    # Gewichte im Schritt und in der unteren Pospalte raeumlich glaetten (sonst knittert die Haut zwischen den Schenkeln)
+    wS2=ss((.07-np.abs(Q[:,0]))/.03)*ss((.90-Q[:,2])/.05)*ss((Q[:,1]-(-.08))/.04); rS=np.nonzero(wS2>0)[0]
+    gl_=sorted({g_ for w in GW for g_ in w}); gix={g_:i for i,g_ in enumerate(gl_)}; WM=np.zeros((len(GW),len(gl_)))
+    for k,w in enumerate(GW):
+        for g_,x in w.items(): WM[k,gix[g_]]=x
+    for _ in range(25):
+        G=np.array([WM[nb[k]].mean(0) for k in rS]); WM[rS]+=(G-WM[rS])*(wS2[rS]*.6)[:,None]
+    for k in rS:
+        top=np.argsort(-WM[k])[:4]; sm=WM[k,top].sum(); GW[k]={gl_[j]:float(WM[k,j]/sm) for j in top if WM[k,j]>1e-4}
+    print('UR Schritt-Gewichte geglaettet: Punkte',len(rS))
 print('UR Gewichte: Uebergang Obi',int((ft>0).sum()),'Punkte; Einfluesse max',max(len(w) for w in GW))
 
 # ---------------------------------------------------------------- 8. Farbe: genau die Vertexfarbe "Farbe" des Ult-Koerpers (Hautschattierung wie im zweiten Skin, Material
